@@ -29,6 +29,16 @@ in the workflow.
 Both jobs install SDK 36, build-tools 36.0.0, CMake 3.22.1 and NDK 27.2.12479018 explicitly,
 because the runner image moves and Telegram pins exact versions.
 
+## Firebase config
+
+Telegram's app module runs the Google Services plugin, which refuses to build without a client
+entry for our own package name (`com.learnaccessiblethings.lat`, and `.beta` for debug builds).
+The file shipped in Telegram's source only covers Telegram's packages, so the build writes its
+own: a placeholder for test builds, and the real Firebase config from a secret for a release
+build. Push notifications do not work with the placeholder; that is the only thing it costs.
+
+The file belongs at `TMessagesProj_App/google-services.json`, which is where the plugin looks.
+
 ## Secrets (repository settings, never in git)
 
 | Secret | What it is |

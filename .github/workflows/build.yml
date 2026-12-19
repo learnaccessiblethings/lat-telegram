@@ -60,6 +60,45 @@ jobs:
                 TMessagesProj/src/main/java/org/telegram/ui/Accessibility/
           git --no-pager diff --stat
 
+      # A placeholder Firebase config. Telegram's app module runs the Google Services plugin,
+      # which refuses to build without a client entry for our own package name; the file that
+      # ships in Telegram's source only covers Telegram's packages. Push notifications will not
+      # work with this placeholder - a real Firebase project replaces it in a release build.
+      - name: Write a placeholder Firebase config
+        run: |
+          set -euo pipefail
+          cat > telegram/TMessagesProj_App/google-services.json <<'JSON'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "lat-telegram-placeholder",
+              "storage_bucket": "lat-telegram-placeholder.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000001",
+                  "android_client_info": { "package_name": "com.learnaccessiblethings.lat" }
+                },
+                "oauth_client": [],
+                "api_key": [ { "current_key": "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } ],
+                "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+              },
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000002",
+                  "android_client_info": { "package_name": "com.learnaccessiblethings.lat.beta" }
+                },
+                "oauth_client": [],
+                "api_key": [ { "current_key": "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } ],
+                "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          JSON
+          python3 -c "import json;json.load(open('telegram/TMessagesProj_App/google-services.json'));print('placeholder config ok')"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -133,7 +172,7 @@ jobs:
 
           # Signing key and Firebase config, from secrets, never from the repository.
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore
-          printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj/google-services.json
+          printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj_App/google-services.json
 
           # Telegram ships a sample api_id that is rate limited on the server side.
           python3 - "$PWD/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java" <<'PY'
