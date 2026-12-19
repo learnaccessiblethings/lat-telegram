@@ -1,16 +1,17 @@
-# Build the LAT accessible Telegram fork.
+# Build the LAT accessible Telegram client.
 #
-# First push uses the "debug" job only: Telegram's repo ships a dummy keystore and a
-# dummy google-services.json, so a debug build needs no secrets and proves the toolchain.
-# Once the secrets below exist, the "release" job produces the signed APK.
+# This repository holds our work only: the accessibility layer and a patch against Telegram's
+# official Android source. Each build clones that source, applies the patch, and compiles.
+# Nothing from Telegram's source is stored here, which keeps the repository small and makes
+# tracking upstream a one-line change (UPSTREAM_REF).
 #
-# Secrets needed for release:
-#   KEYSTORE_BASE64        base64 of TMessagesProj/config/release.keystore
+# Secrets needed for a release build:
+#   KEYSTORE_BASE64        base64 of the release keystore
 #   RELEASE_STORE_PASSWORD
 #   RELEASE_KEY_ALIAS
 #   RELEASE_KEY_PASSWORD
 #   GOOGLE_SERVICES_JSON   contents of google-services.json
-#   API_ID                 Telegram api_id (number)
+#   API_ID                 Telegram api_id (a number)
 #   API_HASH               Telegram api_hash
 
 name: build
@@ -33,6 +34,10 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  UPSTREAM_REPO: https://github.com/DrKLO/Telegram.git
+  UPSTREAM_REF: master
+
 jobs:
   debug:
     if: ${{ github.event_name == 'push' || inputs.release == false }}
@@ -40,9 +45,18 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          submodules: recursive
+
+      - name: Fetch Telegram's source and apply our work
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recursive --shallow-submodules \
+            --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" telegram
+          cd telegram
+          git apply --verbose "$GITHUB_WORKSPACE/patches/0001-lat-accessibility.patch"
+          mkdir -p TMessagesProj/src/main/java/org/telegram/ui/Accessibility
+          cp -v "$GITHUB_WORKSPACE"/src/org/telegram/ui/Accessibility/*.java \
+                TMessagesProj/src/main/java/org/telegram/ui/Accessibility/
+          git --no-pager diff --stat
 
       - uses: actions/setup-java@v4
         with:
@@ -53,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "sdk.dir=$SDK" > local.properties
+          echo "sdk.dir=$SDK" > telegram/local.properties
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-36" "build-tools;36.0.0" \
@@ -63,6 +77,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK
+        working-directory: telegram
         run: |
           set -euo pipefail
           ./gradlew --no-daemon :TMessagesProj_App:assembleAfatDebug \
@@ -71,7 +86,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lat-debug-apk
-          path: TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
+          path: telegram/TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
           if-no-files-found: error
 
   release:
@@ -82,9 +97,37 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          submodules: recursive
+
+      - name: Fetch Telegram's source and apply our work
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recursive --shallow-submodules \
+            --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" telegram
+          cd telegram
+          git apply --verbose "$GITHUB_WORKSPACE/patches/0001-lat-accessibility.patch"
+          mkdir -p TMessagesProj/src/main/java/org/telegram/ui/Accessibility
+          cp -v "$GITHUB_WORKSPACE"/src/org/telegram/ui/Accessibility/*.java \
+                TMessagesProj/src/main/java/org/telegram/ui/Accessibility/
+
+          # Signing key and Firebase config, from secrets, never from the repository.
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore
+          printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj/google-services.json
+
+          # Telegram ships a sample api_id that is rate limited on the server side.
+          python3 - "$PWD/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java" <<'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          s = re.sub(r"APP_ID\s*=\s*\d+", "APP_ID = %s" % os.environ["API_ID"], s)
+          s = re.sub(r'APP_HASH\s*=\s*"[^"]*"', 'APP_HASH = "%s"' % os.environ["API_HASH"], s)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          grep -n -E 'APP_ID|APP_HASH' TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
 
       - uses: actions/setup-java@v4
         with:
@@ -95,42 +138,17 @@ jobs:
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "sdk.dir=$SDK" > local.properties
+          echo "sdk.dir=$SDK" > telegram/local.properties
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-36" "build-tools;36.0.0" \
             "cmake;3.22.1" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Put the signing key and Firebase config in place
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore
-          printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj/google-services.json
-
-      - name: Put the api credentials in BuildVars
-        env:
-          API_ID: ${{ secrets.API_ID }}
-          API_HASH: ${{ secrets.API_HASH }}
-        run: |
-          set -euo pipefail
-          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
-          python3 - "$F" <<'PY'
-          import os, re, sys
-          p = sys.argv[1]
-          s = open(p, encoding="utf-8").read()
-          s = re.sub(r"APP_ID\s*=\s*\d+", "APP_ID = %s" % os.environ["API_ID"], s)
-          s = re.sub(r'APP_HASH\s*=\s*"[^"]*"', 'APP_HASH = "%s"' % os.environ["API_HASH"], s)
-          open(p, "w", encoding="utf-8").write(s)
-          PY
-          grep -n -E 'APP_ID|APP_HASH' "$F"
-
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build release APK
+        working-directory: telegram
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -143,15 +161,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lat-release-apk
-          path: TMessagesProj_App/build/outputs/apk/afat/release/*.apk
+          path: telegram/TMessagesProj_App/build/outputs/apk/afat/release/*.apk
           if-no-files-found: error
 
       - name: Publish the APK as a release
-        if: startsWith(github.ref, 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="build-$(date -u +%Y%m%d-%H%M)"
-          gh release create "$TAG" TMessagesProj_App/build/outputs/apk/afat/release/*.apk \
+          gh release create "$TAG" telegram/TMessagesProj_App/build/outputs/apk/afat/release/*.apk \
             --title "$TAG" --notes "Automatic build."

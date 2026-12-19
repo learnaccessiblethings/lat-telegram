@@ -8,6 +8,14 @@ WebRTC, ffmpeg, boringssl and SQLite for each ABI. A public GitHub repository ge
 4 vCPU / 16 GB runner with the Android SDK preinstalled and no build-minute cap, which is the
 only build machine available to us that can do this.
 
+## How the build is arranged
+
+This repository holds our work only - the accessibility layer and a patch against Telegram's
+official Android source. Each build clones that source fresh, applies `patches/0001-lat-accessibility.patch`,
+copies `src/org/telegram/ui/Accessibility/` into it, and compiles. Nothing of Telegram's own code
+is stored here, so the repository stays small and tracking upstream is one line: `UPSTREAM_REF`
+in the workflow.
+
 ## The workflow
 
 `.github/workflows/build.yml`, two jobs:
