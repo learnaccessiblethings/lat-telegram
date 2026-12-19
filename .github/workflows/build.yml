@@ -43,6 +43,8 @@ jobs:
     if: ${{ github.event_name == 'push' || inputs.release == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -88,6 +90,21 @@ jobs:
           name: lat-debug-apk
           path: telegram/TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
           if-no-files-found: error
+
+      # A plain download link for anyone who does not use GitHub: the release page lists the
+      # APK under Assets. This is a test build, so it is marked pre-release.
+      - name: Publish a test build
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="test-build-${{ github.run_number }}"
+          APK=$(ls telegram/TMessagesProj_App/build/outputs/apk/afat/debug/*.apk | head -1)
+          gh release create "$TAG" "$APK" \
+            --title "Test build ${{ github.run_number }} - not tested on a phone yet" \
+            --prerelease \
+            --notes "A test build of the accessible Telegram client. It is an early build: it has not been run on a phone, and it is expected to have problems. To install it, download the .apk below, then open it and allow installing unknown apps when Android asks."
 
   release:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.release == true }}
