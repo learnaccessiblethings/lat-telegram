@@ -1,0 +1,8 @@
+# Secrets and local build files - never commit
+local.properties
+TMessagesProj/config/release.keystore
+TMessagesProj/google-services.json
+gradle.properties.local
+*.jks
+*.keystore
+!TMessagesProj/config/release.keystore.dummy

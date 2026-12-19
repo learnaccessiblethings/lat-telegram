@@ -1,0 +1,157 @@
+# Build the LAT accessible Telegram fork.
+#
+# First push uses the "debug" job only: Telegram's repo ships a dummy keystore and a
+# dummy google-services.json, so a debug build needs no secrets and proves the toolchain.
+# Once the secrets below exist, the "release" job produces the signed APK.
+#
+# Secrets needed for release:
+#   KEYSTORE_BASE64        base64 of TMessagesProj/config/release.keystore
+#   RELEASE_STORE_PASSWORD
+#   RELEASE_KEY_ALIAS
+#   RELEASE_KEY_PASSWORD
+#   GOOGLE_SERVICES_JSON   contents of google-services.json
+#   API_ID                 Telegram api_id (number)
+#   API_HASH               Telegram api_hash
+
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: "ABIs to build (comma separated)"
+        default: "arm64-v8a"
+        required: false
+      release:
+        description: "Build the signed release APK (needs secrets)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debug:
+    if: ${{ github.event_name == 'push' || inputs.release == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK components
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "sdk.dir=$SDK" > local.properties
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;36.0.0" \
+            "cmake;3.22.1" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon :TMessagesProj_App:assembleAfatDebug \
+            -PABIS="${{ inputs.abis || 'arm64-v8a' }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lat-debug-apk
+          path: TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
+          if-no-files-found: error
+
+  release:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK components
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "sdk.dir=$SDK" > local.properties
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;36.0.0" \
+            "cmake;3.22.1" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Put the signing key and Firebase config in place
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore
+          printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj/google-services.json
+
+      - name: Put the api credentials in BuildVars
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          set -euo pipefail
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          python3 - "$F" <<'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          s = re.sub(r"APP_ID\s*=\s*\d+", "APP_ID = %s" % os.environ["API_ID"], s)
+          s = re.sub(r'APP_HASH\s*=\s*"[^"]*"', 'APP_HASH = "%s"' % os.environ["API_HASH"], s)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          grep -n -E 'APP_ID|APP_HASH' "$F"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon :TMessagesProj_App:assembleAfatRelease \
+            -PABIS="${{ inputs.abis || 'armeabi-v7a,arm64-v8a' }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lat-release-apk
+          path: TMessagesProj_App/build/outputs/apk/afat/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish the APK as a release
+        if: startsWith(github.ref, 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="build-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" TMessagesProj_App/build/outputs/apk/afat/release/*.apk \
+            --title "$TAG" --notes "Automatic build."

@@ -1,0 +1,1180 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index 1bbc8b8..be9b225 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -156,7 +156,7 @@ android {
+     }
+ 
+     defaultConfig {
+-        minSdk 23
++        minSdk 28
+ 
+         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
+ 
+@@ -165,7 +165,7 @@ android {
+         externalNativeBuild {
+             cmake {
+                 version '3.22.1'
+-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
++                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-28' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                 targets 'tmessages.49', 'twidget'
+             }
+         }
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index b5f91de..7f849a1 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -117,6 +117,11 @@
+             android:name="androidx.media3.session.BluetoothValidationActivity"
+             tools:node="remove" />
+ 
++        <activity
++            android:name="org.telegram.ui.Accessibility.LatAccessibilityActivity"
++            android:exported="false"
++            android:label="Accessibility" />
++
+         <!-- usesCleartextTraffic for browser supporting opening http:// links -->
+ 
+         <activity-alias
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index a96c7d9..13465ee 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -23524,6 +23524,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+ 
+     @Override
+     public boolean performAccessibilityAction(int action, Bundle arguments) {
++        if (org.telegram.ui.Accessibility.LatActions.handle(this, action, arguments)) {
++            return true;
++        }
+         if (delegate != null && delegate.onAccessibilityAction(action, arguments)) {
+             return false;
+         }
+@@ -23629,6 +23632,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+     @Override
+     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+         super.onInitializeAccessibilityNodeInfo(info);
++        MessageObject message = getMessageObject();
++        if (message != null) {
++            CharSequence description = org.telegram.ui.Accessibility.LatMessageText.describe(message, currentAccount);
++            if (description != null && description.length() > 0) {
++                info.setText(description);
++            }
++            org.telegram.ui.Accessibility.LatActions.attach(info, this, message);
++        }
+     }
+ 
+     @Override
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+index d651923..8cb5ba6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+@@ -5612,78 +5612,61 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
+     @Override
+     public void onPopulateAccessibilityEvent(AccessibilityEvent event) {
+         super.onPopulateAccessibilityEvent(event);
+-        StringBuilder sb = new StringBuilder();
++        org.telegram.ui.Accessibility.LatChatRowText row = new org.telegram.ui.Accessibility.LatChatRowText();
+         if (titleOverride != null) {
+-            sb.append(titleOverride);
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, titleOverride);
+         } else if (currentDialogFolderId == 1) {
+-            sb.append(getString(R.string.ArchivedChats));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, getString(R.string.ArchivedChats));
+         } else {
+             if (encryptedChat != null) {
+-                sb.append(getString(R.string.AccDescrSecretChat));
+-                sb.append(". ");
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_KIND, getString(R.string.AccDescrSecretChat));
+             }
+             if (isTopic && forumTopic != null) {
+-                sb.append(getString(R.string.AccDescrTopic));
+-                sb.append(". ");
+-                sb.append(forumTopic.title);
+-                sb.append(". ");
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_KIND, getString(R.string.AccDescrTopic));
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, forumTopic.title);
+             } else if (user != null) {
+                 if (UserObject.isReplyUser(user)) {
+-                    sb.append(getString(R.string.RepliesTitle));
++                    row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, getString(R.string.RepliesTitle));
+                 } else if (UserObject.isAnonymous(user)) {
+-                    sb.append(getString(R.string.AnonymousForward));
++                    row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, getString(R.string.AnonymousForward));
+                 } else {
+                     if (user.bot) {
+-                        sb.append(getString(R.string.Bot));
+-                        sb.append(". ");
+-                    }
+-                    if (user.self) {
+-                        sb.append(getString(R.string.SavedMessages));
+-                    } else {
+-                        sb.append(ContactsController.formatName(user.first_name, user.last_name));
++                        row.add(org.telegram.ui.Accessibility.LatParts.CHAT_KIND, getString(R.string.Bot));
+                     }
++                    row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, user.self
++                            ? getString(R.string.SavedMessages)
++                            : ContactsController.formatName(user.first_name, user.last_name));
+                 }
+-                sb.append(". ");
+             } else if (chat != null) {
+-                if (chat.broadcast) {
+-                    sb.append(getString(R.string.AccDescrChannel));
+-                } else {
+-                    sb.append(getString(R.string.AccDescrGroup));
+-                }
+-                sb.append(". ");
+-                sb.append(chat.title);
+-                sb.append(". ");
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_KIND,
++                        chat.broadcast ? getString(R.string.AccDescrChannel) : getString(R.string.AccDescrGroup));
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_NAME, chat.title);
+             }
+         }
+         if (drawVerified) {
+-            sb.append(getString(R.string.AccDescrVerified));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_VERIFIED, getString(R.string.AccDescrVerified));
+         }
+         if (dialogMuted) {
+-            sb.append(getString(R.string.AccDescrNotificationsMuted));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MUTED, getString(R.string.AccDescrNotificationsMuted));
+         }
+         if (isOnline()) {
+-            sb.append(getString(R.string.AccDescrUserOnline));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_ONLINE, getString(R.string.AccDescrUserOnline));
+         }
+         if (unreadCount > 0) {
+-            sb.append(LocaleController.formatPluralString("NewMessages", unreadCount));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_UNREAD,
++                    LocaleController.formatPluralString("NewMessages", unreadCount));
+         }
+         if (mentionCount > 0) {
+-            sb.append(LocaleController.formatPluralString("AccDescrMentionCount", mentionCount));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MENTION,
++                    LocaleController.formatPluralString("AccDescrMentionCount", mentionCount));
+         }
+         if (reactionMentionCount > 0) {
+-            sb.append(getString(R.string.AccDescrMentionReaction));
+-            sb.append(". ");
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_REACTION_MENTION, getString(R.string.AccDescrMentionReaction));
+         }
+         if (message == null || currentDialogFolderId != 0) {
+-            event.setContentDescription(sb);
+-            setContentDescription(sb);
++            CharSequence description = row.build();
++            event.setContentDescription(description);
++            setContentDescription(description);
+             return;
+         }
+         int lastDate = lastMessageDate;
+@@ -5691,17 +5674,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
+             lastDate = message.messageOwner.date;
+         }
+         String date = LocaleController.formatDateAudio(lastDate, true);
+-        if (message.isOut()) {
+-            sb.append(LocaleController.formatString("AccDescrSentDate", R.string.AccDescrSentDate, date));
+-        } else {
+-            sb.append(LocaleController.formatString("AccDescrReceivedDate", R.string.AccDescrReceivedDate, date));
+-        }
+-        sb.append(". ");
++        row.add(org.telegram.ui.Accessibility.LatParts.CHAT_TIME, message.isOut()
++                ? LocaleController.formatString("AccDescrSentDate", R.string.AccDescrSentDate, date)
++                : LocaleController.formatString("AccDescrReceivedDate", R.string.AccDescrReceivedDate, date));
+         if (chat != null && !message.isOut() && message.isFromUser() && message.messageOwner.action == null) {
+             TLRPC.User fromUser = MessagesController.getInstance(currentAccount).getUser(message.messageOwner.from_id.user_id);
+             if (fromUser != null) {
+-                sb.append(ContactsController.formatName(fromUser.first_name, fromUser.last_name));
+-                sb.append(". ");
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_FROM,
++                        ContactsController.formatName(fromUser.first_name, fromUser.last_name));
+             }
+         }
+         if (encryptedChat == null) {
+@@ -5719,19 +5699,17 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
+             int len = messageLayout == null ? -1 : messageLayout.getText().length();
+             if (len > 0) {
+                 int index = messageString.length(), b;
+-                if ((b = messageString.indexOf("\n", len)) < index && b >= 0)
+-                    index = b;
+-                if ((b = messageString.indexOf("\t", len)) < index && b >= 0)
+-                    index = b;
+-                if ((b = messageString.indexOf(" ", len)) < index && b >= 0)
+-                    index = b;
+-                sb.append(messageString.substring(0, index));
++                if ((b = messageString.indexOf("\n", len)) < index && b >= 0) index = b;
++                if ((b = messageString.indexOf("\t", len)) < index && b >= 0) index = b;
++                if ((b = messageString.indexOf(" ", len)) < index && b >= 0) index = b;
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MESSAGE, messageString.substring(0, index));
+             } else {
+-                sb.append(messageString);
++                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MESSAGE, messageString.toString());
+             }
+         }
+-        event.setContentDescription(sb);
+-        setContentDescription(sb);
++        CharSequence description = row.build();
++        event.setContentDescription(description);
++        setContentDescription(description);
+     }
+ 
+     private MessageObject getCaptionMessage() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+index 6c90195..e5093ee 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -848,6 +848,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             items.add(SettingCell.Factory.of(22, 0xFFF45255, 0xFFDF3955, 0, getString(R.string.DebugClearLogs)));
+         }
+ 
++        items.add(UItem.asShadow(null));
++        items.add(UItem.asHeader("Accessibility"));
++        items.add(SettingCell.Factory.of(90, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, 0, "Accessibility settings"));
+         items.add(UItem.asCustomShadow(versionView));
+     }
+ 
+@@ -907,6 +910,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             return;
+         }
+         switch (item.id) {
++            case 90:
++                getParentActivity().startActivity(new android.content.Intent(getParentActivity(), org.telegram.ui.Accessibility.LatAccessibilityActivity.class));
++                break;
+             case 1:
+                 presentSettingFragment(new UserInfoActivity());
+                 break;
+diff --git a/TMessagesProj_App/build.gradle b/TMessagesProj_App/build.gradle
+index 730e45c..12cad54 100644
+--- a/TMessagesProj_App/build.gradle
++++ b/TMessagesProj_App/build.gradle
+@@ -1,6 +1,9 @@
+ apply plugin: 'com.android.application'
+ apply plugin: 'org.telegram.build-app-plugin'
+ 
++// LAT: build only the ABIs asked for, so a test build is quick and a release build is complete.
++def latAbis = (findProperty("ABIS") ?: "armeabi-v7a,arm64-v8a,x86,x86_64").split(",") as List
++
+ repositories {
+     mavenCentral()
+     google()
+@@ -120,13 +123,13 @@ android {
+     productFlavors {
+         bundleAfat {
+             ndk {
+-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
++                abiFilters(*latAbis)
+             }
+             buildConfigField "boolean", "BUNDLE", "true"
+         }
+         afat {
+             ndk {
+-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
++                abiFilters(*latAbis)
+             }
+             sourceSets.debug {
+                 manifest.srcFile '../TMessagesProj/config/debug/AndroidManifest_SDK23.xml'
+@@ -144,7 +147,7 @@ android {
+     defaultConfig.versionCode = Integer.parseInt(APP_VERSION_CODE)
+ 
+     defaultConfig {
+-        minSdk 23
++        minSdk 28
+         targetSdk 36
+         versionName APP_VERSION_NAME
+         ndkVersion "27.2.12479018"
+@@ -156,7 +159,7 @@ android {
+         externalNativeBuild {
+             cmake {
+                 version '3.22.1'
+-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' // , '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
++                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-28' // , '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                 targets 'tmessages.49', 'twidget'
+             }
+         }
+diff --git a/gradle.properties b/gradle.properties
+index bc4d48b..615af2c 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -13,9 +13,9 @@
+ # http://www.gradle.org/docs/current/userguide/multi_project_builds.html#sec:decoupled_projects
+ # org.gradle.parallel=true
+ #Sat Mar 12 05:53:50 MSK 2016
+-APP_VERSION_CODE=7421
+-APP_VERSION_NAME=13.4.6
+-APP_PACKAGE=org.telegram.messenger
++APP_VERSION_CODE=1
++APP_VERSION_NAME=0.1.0
++APP_PACKAGE=com.learnaccessiblethings.lat
+ IS_PRIVATE=false
+ RELEASE_KEY_PASSWORD=android
+ RELEASE_KEY_ALIAS=androidkey
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
+new file mode 100644
+index 0000000..14e2e43
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
+@@ -0,0 +1,238 @@
++package org.telegram.ui.Accessibility;
++
++import android.app.Activity;
++import android.os.Bundle;
++import android.text.TextUtils;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.Button;
++import android.widget.CheckBox;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.TextView;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++/**
++ * The accessibility settings screen.
++ *
++ * Built from plain Android views on purpose: every control here is a standard widget that any
++ * screen reader already knows how to speak and operate, with no custom drawing and no theme
++ * dependency. Every row carries a spoken name, and the reorder buttons name the part they move.
++ */
++public class LatAccessibilityActivity extends Activity {
++
++    private LinearLayout content;
++
++    private static final String[][] CHAT_LABELS = {
++            {LatParts.CHAT_KIND, "Chat type"},
++            {LatParts.CHAT_NAME, "Name"},
++            {LatParts.CHAT_VERIFIED, "Verified mark"},
++            {LatParts.CHAT_MUTED, "Muted"},
++            {LatParts.CHAT_ONLINE, "Online"},
++            {LatParts.CHAT_UNREAD, "Unread count"},
++            {LatParts.CHAT_MENTION, "Mentions"},
++            {LatParts.CHAT_REACTION_MENTION, "Reaction mentions"},
++            {LatParts.CHAT_FROM, "Who wrote the last message"},
++            {LatParts.CHAT_MESSAGE, "Last message"},
++            {LatParts.CHAT_TIME, "Time"},
++    };
++
++    private static final String[][] MSG_LABELS = {
++            {LatParts.MSG_SENDER, "Who sent it"},
++            {LatParts.MSG_TIME, "Time"},
++            {LatParts.MSG_TYPE, "Message type"},
++            {LatParts.MSG_TEXT, "Message text"},
++            {LatParts.MSG_REPLY, "Reply context"},
++            {LatParts.MSG_FORWARD, "Forwarded"},
++            {LatParts.MSG_EDITED, "Edited"},
++            {LatParts.MSG_STATUS, "Sending status"},
++            {LatParts.MSG_REACTIONS, "Reactions"},
++    };
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++
++        ScrollView scroll = new ScrollView(this);
++        scroll.setFillViewport(true);
++        content = new LinearLayout(this);
++        content.setOrientation(LinearLayout.VERTICAL);
++        int pad = dp(16);
++        content.setPadding(pad, pad, pad, pad);
++        scroll.addView(content, new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++        setContentView(scroll);
++
++        setTitle("Accessibility");
++        build();
++    }
++
++    private void build() {
++        content.removeAllViews();
++
++        addTitle("Accessibility");
++        addParagraph("These settings live on this phone. They change nothing in your Telegram account, "
++                + "and switching the first one off makes the app behave like ordinary Telegram.");
++
++        addSwitch("Use the accessibility settings", LatSettings.enabled(), (buttonView, isChecked) -> {
++            LatSettings.setEnabled(isChecked);
++            LatCues.switchChanged(buttonView);
++            build();
++        });
++
++        if (!LatSettings.enabled()) {
++            return;
++        }
++
++        addTitle("What I hear in the chat list");
++        addParagraph("Switch a part off to stop hearing it, or move it up and down to change the order.");
++        addPartRows("chat", CHAT_LABELS, LatParts.CHAT_ORDER_DEFAULT);
++
++        addTitle("What I hear in a message");
++        addParagraph("The same rules, for each message inside a chat.");
++        addPartRows("message", MSG_LABELS, LatParts.MSG_ORDER_DEFAULT);
++
++        addTitle("Reading and speed");
++        addSwitch("Read a whole message in one swipe", LatSettings.oneSwipeMessage(),
++                (v, checked) -> LatSettings.setOneSwipeMessage(checked));
++        addSwitch("Fast drawing: skip chat row visuals for speed", LatSettings.fastRender(),
++                (v, checked) -> LatSettings.setFastRender(checked));
++        addSwitch("Put me in the message box when I open a chat", LatSettings.autoFocusInput(),
++                (v, checked) -> LatSettings.setAutoFocusInput(checked));
++        addSwitch("Short attach panel, without camera and suggestions", LatSettings.hideInstantCamera(),
++                (v, checked) -> LatSettings.setHideInstantCamera(checked));
++        addSwitch("Play the next voice message automatically", LatSettings.autoPlayNextVoice(),
++                (v, checked) -> LatSettings.setAutoPlayNextVoice(checked));
++
++        addTitle("Sounds and vibration");
++        addSwitch("Sound cues", LatSettings.soundCues(),
++                (v, checked) -> LatSettings.setSoundCues(checked));
++        addSwitch("Vibration cues", LatSettings.vibrationCues(),
++                (v, checked) -> LatSettings.setVibrationCues(checked));
++        addSwitch("Announce download and upload percentage every ten percent",
++                LatSettings.percentAnnouncements(),
++                (v, checked) -> LatSettings.setPercentAnnouncements(checked));
++    }
++
++    private void addPartRows(String orderKey, String[][] labels, String[] defaults) {
++        List<String> order = currentOrder(orderKey, labels, defaults);
++        for (int i = 0; i < order.size(); i++) {
++            String key = order.get(i);
++            String label = labelFor(key, labels);
++            LinearLayout row = new LinearLayout(this);
++            row.setOrientation(LinearLayout.HORIZONTAL);
++            row.setGravity(Gravity.CENTER_VERTICAL);
++
++            CheckBox check = new CheckBox(this);
++            check.setText(label);
++            check.setChecked(LatSettings.part(key, !LatParts.offByDefault(key)));
++            check.setOnCheckedChangeListener((buttonView, isChecked) -> {
++                LatSettings.setPart(key, isChecked);
++                LatCues.switchChanged(buttonView);
++            });
++            row.addView(check, new LinearLayout.LayoutParams(0,
++                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++
++            Button up = new Button(this);
++            up.setText("Up");
++            up.setContentDescription("Move " + label + " up");
++            up.setEnabled(i > 0);
++            final int index = i;
++            up.setOnClickListener(v -> move(orderKey, labels, defaults, index, index - 1));
++            row.addView(up);
++
++            Button down = new Button(this);
++            down.setText("Down");
++            down.setContentDescription("Move " + label + " down");
++            down.setEnabled(i < order.size() - 1);
++            down.setOnClickListener(v -> move(orderKey, labels, defaults, index, index + 1));
++            row.addView(down);
++
++            content.addView(row);
++        }
++    }
++
++    private void move(String orderKey, String[][] labels, String[] defaults, int from, int to) {
++        List<String> order = currentOrder(orderKey, labels, defaults);
++        if (from < 0 || to < 0 || from >= order.size() || to >= order.size()) {
++            return;
++        }
++        String moved = order.remove(from);
++        order.add(to, moved);
++        LatSettings.setOrder(orderKey, TextUtils.join(",", order));
++        LatCues.switchChanged(content);
++        build();
++    }
++
++    private List<String> currentOrder(String orderKey, String[][] labels, String[] defaults) {
++        List<String> result = new ArrayList<>();
++        String stored = LatSettings.order(orderKey, TextUtils.join(",", defaults));
++        for (String key : stored.split(",")) {
++            key = key.trim();
++            if (known(key, labels) && !result.contains(key)) {
++                result.add(key);
++            }
++        }
++        for (String[] pair : labels) {
++            if (!result.contains(pair[0])) {
++                result.add(pair[0]);
++            }
++        }
++        return result;
++    }
++
++    private static boolean known(String key, String[][] labels) {
++        for (String[] pair : labels) {
++            if (pair[0].equals(key)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private static String labelFor(String key, String[][] labels) {
++        for (String[] pair : labels) {
++            if (pair[0].equals(key)) {
++                return pair[1];
++            }
++        }
++        return key;
++    }
++
++    private void addTitle(String text) {
++        TextView view = new TextView(this);
++        view.setText(text);
++        view.setTextSize(22);
++        view.setPadding(0, dp(24), 0, dp(8));
++        view.setAccessibilityHeading(true);
++        content.addView(view);
++    }
++
++    private void addParagraph(String text) {
++        TextView view = new TextView(this);
++        view.setText(text);
++        view.setTextSize(16);
++        view.setPadding(0, 0, 0, dp(8));
++        content.addView(view);
++    }
++
++    private void addSwitch(String text, boolean checked, android.widget.CompoundButton.OnCheckedChangeListener listener) {
++        CheckBox box = new CheckBox(this);
++        box.setText(text);
++        box.setChecked(checked);
++        box.setOnCheckedChangeListener((buttonView, isChecked) -> {
++            listener.onCheckedChanged(buttonView, isChecked);
++            LatCues.switchChanged(buttonView);
++        });
++        box.setPadding(0, dp(12), 0, dp(12));
++        content.addView(box);
++    }
++
++    private int dp(int value) {
++        return Math.round(getResources().getDisplayMetrics().density * value);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java
+new file mode 100644
+index 0000000..b27c911
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java
+@@ -0,0 +1,78 @@
++package org.telegram.ui.Accessibility;
++
++import android.content.ClipData;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.os.Bundle;
++import android.text.TextUtils;
++import android.view.View;
++import android.view.accessibility.AccessibilityNodeInfo;
++
++import org.telegram.messenger.MessageObject;
++import org.telegram.messenger.R;
++import org.telegram.ui.Cells.ChatMessageCell;
++
++import java.lang.ref.WeakReference;
++
++/**
++ * The actions a screen reader offers on a message.
++ *
++ * Telegram already exposes "message options" on the cell, which opens the menu holding reply,
++ * forward, copy, edit and delete. This adds one action of our own - copying the text - because
++ * the menu is several swipes away and copying is the commonest thing a person does by ear.
++ */
++public class LatActions {
++
++    private static final int ACTION_COPY_TEXT = View.generateViewId();
++    private static final int ACTION_MESSAGE_OPTIONS = View.generateViewId();
++
++    private static WeakReference<ChatMessageCell> lastCell;
++    private static WeakReference<MessageObject> lastMessage;
++
++    public static void attach(AccessibilityNodeInfo info, ChatMessageCell cell, MessageObject msg) {
++        if (info == null || cell == null || msg == null || !LatSettings.enabled()) {
++            return;
++        }
++        lastCell = new WeakReference<>(cell);
++        lastMessage = new WeakReference<>(msg);
++
++        if (!TextUtils.isEmpty(msg.messageText)) {
++            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(ACTION_COPY_TEXT, "Copy message text"));
++        }
++        info.addAction(new AccessibilityNodeInfo.AccessibilityAction(ACTION_MESSAGE_OPTIONS, "Message actions"));
++    }
++
++    /**
++     * Called from ChatMessageCell.performAccessibilityAction before Telegram's own handling.
++     * Returns true when we handled the action.
++     */
++    public static boolean handle(ChatMessageCell cell, int action, Bundle arguments) {
++        if (cell == null) {
++            return false;
++        }
++        if (action == ACTION_MESSAGE_OPTIONS) {
++            // Same path as a long press: opens the message menu, which is fully labelled.
++            if (cell.getDelegate() != null) {
++                cell.getDelegate().didLongPress(cell, cell.getWidth() / 2f, cell.getHeight() / 2f);
++                return true;
++            }
++            return false;
++        }
++        if (action != ACTION_COPY_TEXT) {
++            return false;
++        }
++        MessageObject msg = lastMessage == null ? null : lastMessage.get();
++        if (msg == null || TextUtils.isEmpty(msg.messageText)) {
++            return false;
++        }
++        Context context = cell.getContext();
++        ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
++        if (clipboard == null) {
++            return false;
++        }
++        clipboard.setPrimaryClip(ClipData.newPlainText("message", msg.messageText.toString()));
++        LatCues.switchChanged(cell);
++        cell.announceForAccessibility("Copied");
++        return true;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java
+new file mode 100644
+index 0000000..19afdf4
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java
+@@ -0,0 +1,92 @@
++package org.telegram.ui.Accessibility;
++
++import android.text.TextUtils;
++
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++
++/**
++ * Collects the pieces of one announcement under their part keys, then emits them in the order
++ * the person chose, skipping the ones they switched off.
++ *
++ * Used for a chat list row and for a message, so both obey the same rules.
++ */
++public class LatChatRowText {
++
++    private final LinkedHashMap<String, CharSequence> parts = new LinkedHashMap<>();
++
++    public LatChatRowText add(String key, CharSequence value) {
++        if (TextUtils.isEmpty(value)) {
++            return this;
++        }
++        parts.put(key, value);
++        return this;
++    }
++
++    /** The ordered, filtered sentence. */
++    public CharSequence build() {
++        return build(LatSettings.order("chat", join(LatParts.CHAT_ORDER_DEFAULT)),
++                LatSettings.order("message", join(LatParts.MSG_ORDER_DEFAULT)));
++    }
++
++    private CharSequence build(String chatOrder, String messageOrder) {
++        StringBuilder out = new StringBuilder();
++        for (String key : ordered(chatOrder, messageOrder)) {
++            CharSequence value = parts.get(key);
++            if (value == null) {
++                continue;
++            }
++            if (!LatSettings.part(key, !LatParts.offByDefault(key))) {
++                continue;
++            }
++            if (out.length() > 0) {
++                out.append(". ");
++            }
++            out.append(stripTrailing(value));
++        }
++        if (out.length() > 0) {
++            out.append('.');
++        }
++        return out;
++    }
++
++    private Iterable<String> ordered(String chatOrder, String messageOrder) {
++        ArrayList<String> result = new ArrayList<>(parts.size());
++        String source = isMessage() ? messageOrder : chatOrder;
++        if (!TextUtils.isEmpty(source)) {
++            for (String key : source.split(",")) {
++                key = key.trim();
++                if (parts.containsKey(key) && !result.contains(key)) {
++                    result.add(key);
++                }
++            }
++        }
++        for (String key : parts.keySet()) {
++            if (!result.contains(key)) {
++                result.add(key);
++            }
++        }
++        return result;
++    }
++
++    private boolean isMessage() {
++        for (String key : parts.keySet()) {
++            if (key.startsWith("msg_")) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private static String stripTrailing(CharSequence value) {
++        String s = value.toString().trim();
++        while (s.endsWith(".") || s.endsWith(",")) {
++            s = s.substring(0, s.length() - 1).trim();
++        }
++        return s;
++    }
++
++    private static String join(String[] keys) {
++        return TextUtils.join(",", keys);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatCues.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatCues.java
+new file mode 100644
+index 0000000..856d4a6
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatCues.java
+@@ -0,0 +1,90 @@
++package org.telegram.ui.Accessibility;
++
++import android.content.Context;
++import android.media.AudioManager;
++import android.media.ToneGenerator;
++import android.os.Build;
++import android.os.VibrationEffect;
++import android.os.Vibrator;
++import android.view.View;
++
++import org.telegram.messenger.ApplicationLoader;
++
++/**
++ * Short sound and vibration cues, so an action that produced no speech still says it landed.
++ *
++ * All of it is off when the master switch or the individual cue is off. Nothing here holds a
++ * ToneGenerator open: each cue builds, plays and releases, which is cheap enough at this rate
++ * and avoids a stuck tone when the app is backgrounded.
++ */
++public class LatCues {
++
++    private static void tone(int type, int durationMs) {
++        if (!LatSettings.enabled() || !LatSettings.soundCues()) {
++            return;
++        }
++        ToneGenerator generator = null;
++        try {
++            generator = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60);
++            generator.startTone(type, durationMs);
++        } catch (Throwable ignore) {
++        } finally {
++            if (generator != null) {
++                final ToneGenerator toRelease = generator;
++                new android.os.Handler(android.os.Looper.getMainLooper())
++                        .postDelayed(toRelease::release, durationMs + 120L);
++            }
++        }
++    }
++
++    private static void vibrate(long ms) {
++        if (!LatSettings.enabled() || !LatSettings.vibrationCues()) {
++            return;
++        }
++        try {
++            Vibrator vibrator = (Vibrator) ApplicationLoader.applicationContext.getSystemService(Context.VIBRATOR_SERVICE);
++            if (vibrator == null || !vibrator.hasVibrator()) {
++                return;
++            }
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
++            }
++        } catch (Throwable ignore) {
++        }
++    }
++
++    public static void messageSent() {
++        tone(ToneGenerator.TONE_PROP_ACK, 60);
++    }
++
++    public static void messageReceived() {
++        tone(ToneGenerator.TONE_PROP_BEEP, 80);
++        vibrate(30);
++    }
++
++    public static void downloadFinished() {
++        tone(ToneGenerator.TONE_PROP_ACK, 60);
++    }
++
++    public static void downloadFailed() {
++        tone(ToneGenerator.TONE_PROP_NACK, 90);
++        vibrate(60);
++    }
++
++    /** A tap that changed a switch: a short buzz so the person knows it registered. */
++    public static void switchChanged(View view) {
++        vibrate(20);
++        if (view != null) {
++            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
++        }
++    }
++
++    /** Voice recording boundaries. */
++    public static void recordStart() {
++        tone(ToneGenerator.TONE_PROP_BEEP2, 50);
++    }
++
++    public static void recordStop() {
++        tone(ToneGenerator.TONE_PROP_BEEP, 50);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java
+new file mode 100644
+index 0000000..c9173ac
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java
+@@ -0,0 +1,153 @@
++package org.telegram.ui.Accessibility;
++
++import android.text.TextUtils;
++
++import org.telegram.messenger.ContactsController;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.MessageObject;
++import org.telegram.messenger.MessagesController;
++import org.telegram.tgnet.TLRPC;
++
++/**
++ * The spoken description of one message in a chat.
++ *
++ * Telegram's own message cell announces almost nothing: the cell is drawn rather than built
++ * from views, and its accessibility node has no text. This builds the sentence from the
++ * MessageObject and hands it to the node, using the order and switches the person chose.
++ */
++public class LatMessageText {
++
++    public static CharSequence describe(MessageObject msg, int account) {
++        if (msg == null || !LatSettings.enabled()) {
++            return null;
++        }
++        LatChatRowText out = new LatChatRowText();
++
++        out.add(LatParts.MSG_SENDER, senderName(msg, account));
++        out.add(LatParts.MSG_TIME, LocaleController.formatDateAudio(msg.messageOwner.date, true));
++        out.add(LatParts.MSG_TYPE, typeLabel(msg));
++
++        CharSequence text = msg.messageText;
++        if (TextUtils.isEmpty(text) && !TextUtils.isEmpty(msg.caption)) {
++            text = msg.caption;
++        }
++        out.add(LatParts.MSG_TEXT, text);
++
++        if (msg.replyMessageObject != null) {
++            String who = senderName(msg.replyMessageObject, account);
++            CharSequence quoted = msg.replyMessageObject.messageText;
++            String reply = TextUtils.isEmpty(who) ? "reply" : "reply to " + who;
++            if (!TextUtils.isEmpty(quoted)) {
++                reply += ", " + shorten(quoted, 60);
++            }
++            out.add(LatParts.MSG_REPLY, reply);
++        }
++        if (msg.isForwarded()) {
++            out.add(LatParts.MSG_FORWARD, "forwarded");
++        }
++        if (msg.messageOwner.edit_date != 0) {
++            out.add(LatParts.MSG_EDITED, "edited");
++        }
++        if (msg.isOut()) {
++            if (msg.isSendError()) {
++                out.add(LatParts.MSG_STATUS, "not sent");
++            } else if (msg.isSending()) {
++                out.add(LatParts.MSG_STATUS, "sending");
++            }
++        }
++        int reactions = reactionCount(msg);
++        if (reactions > 0) {
++            out.add(LatParts.MSG_REACTIONS, reactions + (reactions == 1 ? " reaction" : " reactions"));
++        }
++        return out.build();
++    }
++
++    /** Who wrote it: You, the person's name, the channel or group name. */
++    public static String senderName(MessageObject msg, int account) {
++        if (msg == null) {
++            return null;
++        }
++        if (msg.isOut()) {
++            return LocaleController.getString("You", org.telegram.messenger.R.string.YourName);
++        }
++        if (!TextUtils.isEmpty(msg.localName)) {
++            return msg.localName;
++        }
++        TLRPC.Message owner = msg.messageOwner;
++        if (owner != null && owner.from_id != null) {
++            if (owner.from_id.user_id != 0) {
++                TLRPC.User user = MessagesController.getInstance(account).getUser(owner.from_id.user_id);
++                if (user != null) {
++                    return ContactsController.formatName(user.first_name, user.last_name);
++                }
++            } else if (owner.from_id.channel_id != 0) {
++                TLRPC.Chat chat = MessagesController.getInstance(account).getChat(owner.from_id.channel_id);
++                if (chat != null) {
++                    return chat.title;
++                }
++            } else if (owner.from_id.chat_id != 0) {
++                TLRPC.Chat chat = MessagesController.getInstance(account).getChat(owner.from_id.chat_id);
++                if (chat != null) {
++                    return chat.title;
++                }
++            }
++        }
++        return null;
++    }
++
++    /** "photo", "voice message", "file", and so on - only when the message is not plain text. */
++    public static String typeLabel(MessageObject msg) {
++        switch (msg.type) {
++            case MessageObject.TYPE_PHOTO:
++            case MessageObject.TYPE_ACTION_PHOTO:
++                return "photo";
++            case MessageObject.TYPE_VOICE:
++                return "voice message";
++            case MessageObject.TYPE_VIDEO:
++                return "video";
++            case MessageObject.TYPE_ROUND_VIDEO:
++                return "video message";
++            case MessageObject.TYPE_GIF:
++                return "animation";
++            case MessageObject.TYPE_FILE:
++                return "file";
++            case MessageObject.TYPE_STICKER:
++            case MessageObject.TYPE_ANIMATED_STICKER:
++                return "sticker";
++            case MessageObject.TYPE_MUSIC:
++                return "audio";
++            case MessageObject.TYPE_GEO:
++                return "location";
++            case MessageObject.TYPE_CONTACT:
++                return "contact";
++            case MessageObject.TYPE_POLL:
++                return "poll";
++            case MessageObject.TYPE_STORY:
++                return "story";
++            case MessageObject.TYPE_PHONE_CALL:
++                return "call";
++            default:
++                return null;
++        }
++    }
++
++    private static int reactionCount(MessageObject msg) {
++        if (msg.messageOwner == null || msg.messageOwner.reactions == null
++                || msg.messageOwner.reactions.results == null) {
++            return 0;
++        }
++        int total = 0;
++        for (int a = 0; a < msg.messageOwner.reactions.results.size(); a++) {
++            TLRPC.ReactionCount rc = msg.messageOwner.reactions.results.get(a);
++            if (rc != null) {
++                total += rc.count;
++            }
++        }
++        return total;
++    }
++
++    private static String shorten(CharSequence value, int max) {
++        String s = value.toString().replace('\n', ' ').trim();
++        return s.length() <= max ? s : s.substring(0, max) + "...";
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatParts.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatParts.java
+new file mode 100644
+index 0000000..8f6152d
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatParts.java
+@@ -0,0 +1,55 @@
++package org.telegram.ui.Accessibility;
++
++/**
++ * The named parts a screen reader can hear, and their default order.
++ *
++ * A part key is what gets stored in the settings; the order is a comma separated list of
++ * keys. Anything not listed keeps the default position at the end.
++ */
++public class LatParts {
++
++    /* ---------- chat list row ---------- */
++
++    public static final String CHAT_KIND = "chat_kind";           // group / channel / secret / bot
++    public static final String CHAT_NAME = "chat_name";
++    public static final String CHAT_VERIFIED = "chat_verified";
++    public static final String CHAT_MUTED = "chat_muted";
++    public static final String CHAT_ONLINE = "chat_online";
++    public static final String CHAT_UNREAD = "chat_unread";
++    public static final String CHAT_MENTION = "chat_mention";
++    public static final String CHAT_REACTION_MENTION = "chat_reaction_mention";
++    public static final String CHAT_TIME = "chat_time";
++    public static final String CHAT_FROM = "chat_from";           // who wrote the last message in a group
++    public static final String CHAT_MESSAGE = "chat_message";     // the last message itself
++
++    public static final String[] CHAT_ORDER_DEFAULT = {
++            CHAT_KIND, CHAT_NAME, CHAT_VERIFIED, CHAT_MUTED, CHAT_ONLINE,
++            CHAT_UNREAD, CHAT_MENTION, CHAT_REACTION_MENTION, CHAT_FROM, CHAT_MESSAGE, CHAT_TIME
++    };
++
++    /* ---------- one message in a chat ---------- */
++
++    public static final String MSG_SENDER = "msg_sender";
++    public static final String MSG_TIME = "msg_time";
++    public static final String MSG_TYPE = "msg_type";             // photo, voice, file, sticker...
++    public static final String MSG_TEXT = "msg_text";
++    public static final String MSG_REPLY = "msg_reply";
++    public static final String MSG_FORWARD = "msg_forward";
++    public static final String MSG_EDITED = "msg_edited";
++    public static final String MSG_STATUS = "msg_status";         // sending, sent, failed
++    public static final String MSG_REACTIONS = "msg_reactions";
++
++    public static final String[] MSG_ORDER_DEFAULT = {
++            MSG_SENDER, MSG_TIME, MSG_TYPE, MSG_TEXT, MSG_REPLY,
++            MSG_FORWARD, MSG_EDITED, MSG_STATUS, MSG_REACTIONS
++    };
++
++    /** Parts that are off by default because they are noise for most people. */
++    public static boolean offByDefault(String key) {
++        return CHAT_VERIFIED.equals(key)
++                || CHAT_MENTION.equals(key)
++                || CHAT_REACTION_MENTION.equals(key)
++                || MSG_FORWARD.equals(key)
++                || MSG_REACTIONS.equals(key);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java
+new file mode 100644
+index 0000000..8d50b33
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java
+@@ -0,0 +1,116 @@
++package org.telegram.ui.Accessibility;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.telegram.messenger.ApplicationLoader;
++
++/**
++ * Stored accessibility preferences for the LAT build.
++ *
++ * Everything lives in this app's own SharedPreferences: nothing here changes the Telegram
++ * account, and the whole layer can be switched off with one flag so the app behaves like
++ * ordinary Telegram.
++ */
++public class LatSettings {
++
++    private static final String PREFS = "lat_accessibility";
++
++    private static SharedPreferences p() {
++        return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    /* ---------- master switch ---------- */
++
++    public static boolean enabled() {
++        return p().getBoolean("enabled", true);
++    }
++
++    public static void setEnabled(boolean v) {
++        p().edit().putBoolean("enabled", v).apply();
++    }
++
++    /* ---------- spoken order ---------- */
++
++    public static String order(String key, String def) {
++        return p().getString("order_" + key, def);
++    }
++
++    public static void setOrder(String key, String value) {
++        p().edit().putString("order_" + key, value).apply();
++    }
++
++    public static boolean part(String key, boolean def) {
++        return p().getBoolean("part_" + key, def);
++    }
++
++    public static void setPart(String key, boolean v) {
++        p().edit().putBoolean("part_" + key, v).apply();
++    }
++
++    /* ---------- behaviour switches ---------- */
++
++    public static boolean oneSwipeMessage() {
++        return p().getBoolean("one_swipe", true);
++    }
++
++    public static void setOneSwipeMessage(boolean v) {
++        p().edit().putBoolean("one_swipe", v).apply();
++    }
++
++    public static boolean fastRender() {
++        return p().getBoolean("fast_render", false);
++    }
++
++    public static void setFastRender(boolean v) {
++        p().edit().putBoolean("fast_render", v).apply();
++    }
++
++    public static boolean soundCues() {
++        return p().getBoolean("cues_sound", true);
++    }
++
++    public static void setSoundCues(boolean v) {
++        p().edit().putBoolean("cues_sound", v).apply();
++    }
++
++    public static boolean vibrationCues() {
++        return p().getBoolean("cues_vibrate", true);
++    }
++
++    public static void setVibrationCues(boolean v) {
++        p().edit().putBoolean("cues_vibrate", v).apply();
++    }
++
++    public static boolean percentAnnouncements() {
++        return p().getBoolean("percent", false);
++    }
++
++    public static void setPercentAnnouncements(boolean v) {
++        p().edit().putBoolean("percent", v).apply();
++    }
++
++    public static boolean autoFocusInput() {
++        return p().getBoolean("focus_input", false);
++    }
++
++    public static void setAutoFocusInput(boolean v) {
++        p().edit().putBoolean("focus_input", v).apply();
++    }
++
++    public static boolean hideInstantCamera() {
++        return p().getBoolean("simple_attach", false);
++    }
++
++    public static void setHideInstantCamera(boolean v) {
++        p().edit().putBoolean("simple_attach", v).apply();
++    }
++
++    public static boolean autoPlayNextVoice() {
++        return p().getBoolean("autoplay_voice", true);
++    }
++
++    public static void setAutoPlayNextVoice(boolean v) {
++        p().edit().putBoolean("autoplay_voice", v).apply();
++    }
++}
