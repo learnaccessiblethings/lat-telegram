@@ -121,7 +121,7 @@ index 0000000..14e2e43
 +        addTitle("Accessibility");
 +        addParagraph("These settings live on this phone. They change nothing in your Telegram account, "
 +                + "and switching the first one off makes the app behave like ordinary Telegram.");
-+        addParagraph(getString(R.string.lat_unofficial_notice));
++        addParagraph(getString(org.telegram.messenger.R.string.lat_unofficial_notice));
 +
 +        addSwitch("Use the accessibility settings", LatSettings.enabled(), (buttonView, isChecked) -> {
 +            LatSettings.setEnabled(isChecked);

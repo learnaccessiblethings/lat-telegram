@@ -96,6 +96,26 @@ def check_resources(root, failures):
                     failures.append("%s/%s still uses %s" % (folder, entry, mark))
 
 
+def check_java_resources(root, failures):
+    """Our Java must name the app's resource table fully.
+
+    LatAccessibilityActivity and its neighbours live in org.telegram.ui.Accessibility, while the
+    R class lives in org.telegram.messenger. A bare "R.string.something" therefore does not
+    compile, and the build discovers it only after Gradle has spent half an hour. This catches it
+    in the first few seconds instead. Found the hard way on 29 December 2026.
+    """
+    folder = os.path.join(root, "TMessagesProj/src/main/java/org/telegram/ui/Accessibility")
+    if not os.path.isdir(folder):
+        return
+    pattern = re.compile(r"(?<![\w.])R\.(string|drawable|mipmap|id|layout|style|color|plurals)\.")
+    for entry in sorted(os.listdir(folder)):
+        if not entry.endswith(".java"):
+            continue
+        text = read(os.path.join(folder, entry))
+        if pattern.search(text) and "import org.telegram.messenger.R;" not in text:
+            failures.append("%s names R without importing it (use org.telegram.messenger.R)" % entry)
+
+
 def check_no_accessibility_service(root, failures):
     manifest = read(os.path.join(root, "TMessagesProj/src/main/AndroidManifest.xml"))
     if "BIND_ACCESSIBILITY_SERVICE" in manifest:
@@ -108,6 +128,7 @@ def main(argv):
     check_test_backend(root, failures)
     check_identity(root, failures)
     check_resources(root, failures)
+    check_java_resources(root, failures)
     check_no_accessibility_service(root, failures)
     if failures:
         for line in failures:
