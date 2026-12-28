@@ -1,0 +1,9 @@
+{
+  "app": "lat-talk",
+  "code": 4,
+  "name": "0.1.3",
+  "url": "https://github.com/learnaccessiblethings/lat-telegram/releases/download/v0.1.3-build-15/LAT-Talk-0.1.3.apk",
+  "size": 119401191,
+  "sha256": "afcaef0b4bf1cb8082c7f53445effbb4f3a6b28ba146b1e5167a077225a7212b",
+  "notes": "LAT Talk has its own name and icon inside the app, and voice notes are recorded with background noise cleaned out. "
+}
