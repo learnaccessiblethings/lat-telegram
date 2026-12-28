@@ -1,0 +1,6 @@
+# Patches are applied in this order, each on top of the last.
+# A patch listed here must exist in patches/. The build fails loudly if it does not.
+lat-accessibility.patch
+lat-branding.patch
+lat-rnnoise.patch
+lat-taaza.patch

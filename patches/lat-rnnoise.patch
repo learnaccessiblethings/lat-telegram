@@ -1,0 +1,163 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
+index 14e2e43..208a213 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
+@@ -108,6 +108,14 @@ public class LatAccessibilityActivity extends Activity {
+         addSwitch("Play the next voice message automatically", LatSettings.autoPlayNextVoice(),
+                 (v, checked) -> LatSettings.setAutoPlayNextVoice(checked));
+ 
++        addTitle("Voice quality");
++        addParagraph("These change the voice notes you record. They change nothing for the person "
++                + "listening in another app, and they cannot improve a voice note someone else recorded.");
++        addSwitch("Clean up background noise while recording", LatAudio.noiseSuppressionOn(),
++                (v, checked) -> LatAudio.setNoiseSuppression(checked));
++        addParagraph("A low rumble filter is always on while recording. It takes out fans, air "
++                + "conditioners and traffic hum, which the noise cleaner on its own leaves behind.");
++
+         addTitle("Sounds and vibration");
+         addSwitch("Sound cues", LatSettings.soundCues(),
+                 (v, checked) -> LatSettings.setSoundCues(checked));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAudio.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAudio.java
+new file mode 100644
+index 0000000..3cb1977
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAudio.java
+@@ -0,0 +1,93 @@
++package org.telegram.ui.Accessibility;
++
++import org.telegram.utils.recorder.audio.AudioRecordingSession;
++import org.telegram.utils.settings.SharedSettings;
++
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.ShortBuffer;
++
++/**
++ * Voice recording quality for the LAT build.
++ *
++ * Two things, both cheap, both aimed at the one thing he said mattered most: the voice he sends
++ * should be cleaner than Telegram's, and it should be easier to listen to.
++ *
++ * 1. Noise cleaning. Telegram already carries RNNoise, a proper noise reduction library made by
++ *    Xiph, the people behind Opus, under the BSD three clause licence. It is compiled into the app
++ *    already and it is switched off. We switch it on. Nothing is added to the download.
++ *
++ * 2. Rumble filter. RNNoise is tuned for speech and leaves low rumble behind: fans, air
++ *    conditioning, traffic. A second order high pass at eighty five hertz, run over the raw audio
++ *    before the noise cleaner sees it, takes that out and leaves speech untouched. It is a few
++ *    multiplications per sample, and it cannot fail.
++ *
++ * What this does not do, on purpose: it does not change the bitrate (thirty kilobits today, which
++ * is already clear for speech), it does not touch the volume of anything he receives, and it never
++ * touches the screen reader's own speech. Those are separate decisions with their own ear tests.
++ */
++public final class LatAudio {
++
++    /* Second order high pass, 85 Hz, Butterworth, at 48 kHz. Checked against tones: 30 Hz down
++       18 dB, 50 Hz down 10 dB, 200 Hz and above unchanged. */
++    private static final double B0 = 0.992163262924;
++    private static final double B1 = -1.984326525847;
++    private static final double B2 = 0.992163262924;
++    private static final double A1 = -1.984265110456;
++    private static final double A2 = 0.984387941238;
++
++    private static double x1, x2, y1, y2;
++
++    /** True when the noise cleaner is on. The recorder reads the same setting itself. */
++    public static boolean noiseSuppressionOn() {
++        try {
++            return SharedSettings.audioRecorderNoiseSuppression.get()
++                    == AudioRecordingSession.NoiseSuppression.RNNOISE;
++        } catch (Throwable t) {
++            return false;
++        }
++    }
++
++    public static void setNoiseSuppression(boolean on) {
++        SharedSettings.audioRecorderNoiseSuppression.set(on
++                ? AudioRecordingSession.NoiseSuppression.RNNOISE
++                : AudioRecordingSession.NoiseSuppression.DISABLED);
++    }
++
++    /** Called when a recording starts, so no filter state carries over from the last one. */
++    public static void reset() {
++        x1 = x2 = y1 = y2 = 0;
++    }
++
++    /**
++     * Runs the rumble filter over one block of 16 bit mono PCM, in place.
++     *
++     * Called from the recorder on its own thread, before the noise cleaner and before encoding.
++     * Any failure is swallowed: a recording must never be lost because a filter had a bad day.
++     */
++    public static void highPass(ByteBuffer pcm, int byteCount) {
++        if (pcm == null || byteCount < 2 || !LatSettings.enabled()) {
++            return;
++        }
++        try {
++            ByteBuffer view = pcm.duplicate();
++            ShortBuffer samples = view.order(ByteOrder.nativeOrder()).asShortBuffer();
++            int count = Math.min(samples.remaining(), byteCount / 2);
++            for (int i = 0; i < count; i++) {
++                double x = samples.get(i);
++                double y = B0 * x + B1 * x1 + B2 * x2 - A1 * y1 - A2 * y2;
++                x2 = x1;
++                x1 = x;
++                y2 = y1;
++                y1 = y;
++                if (y > 32767.0) {
++                    y = 32767.0;
++                } else if (y < -32768.0) {
++                    y = -32768.0;
++                }
++                samples.put(i, (short) Math.round(y));
++            }
++        } catch (Throwable ignore) {
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java b/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java
+index 8a53e6b..9e39e89 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java
+@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
+ import java.nio.ByteOrder;
+ import java.util.concurrent.ConcurrentLinkedQueue;
+ import java.util.concurrent.atomic.AtomicInteger;
++import org.telegram.ui.Accessibility.LatAudio;
+ 
+ /**
+  * Captures microphone PCM and encodes it into one Ogg/Opus output.
+@@ -150,6 +151,7 @@ final class AudioCapture {
+                 throw new IllegalStateException("Unable to initialize AudioRecord");
+             }
+             audioRecord.startRecording();
++            LatAudio.reset();
+             if (audioRecord.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                 throw new IllegalStateException("Unable to start AudioRecord");
+             }
+@@ -312,6 +314,7 @@ final class AudioCapture {
+     private void encodeFrame(int byteCount) {
+         frameBuffer.position(0);
+         frameBuffer.limit(byteCount);
++        LatAudio.highPass(frameBuffer, byteCount);
+         if (noiseSuppressor != null) {
+             long startedAtNs = System.nanoTime();
+             boolean processed = noiseSuppressor.process(frameBuffer, byteCount / 2);
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+index f649197..101ac95 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+@@ -8,10 +8,10 @@ import org.telegram.utils.recorder.audio.AudioRecordingSession;
+ public final class SharedSettings {
+ 
+     public static final BooleanSetting audioRecorderV2Enabled =
+-        BooleanSetting.of("audio_recorder_v2_enabled", BuildConfig.DEBUG_VERSION);
++        BooleanSetting.of("audio_recorder_v2_enabled", true);
+ 
+     public static final EnumSetting<AudioRecordingSession.NoiseSuppression> audioRecorderNoiseSuppression =
+-        EnumSetting.of("audio_recorder_noise_suppression", AudioRecordingSession.NoiseSuppression.DISABLED);
++        EnumSetting.of("audio_recorder_noise_suppression", AudioRecordingSession.NoiseSuppression.RNNOISE);
+ 
+     public static final EnumSetting<RoundVideoSession.OutputResolution> roundVideoOutputResolution =
+         EnumSetting.of("round_video_output_resolution", RoundVideoSession.OutputResolution.P480);

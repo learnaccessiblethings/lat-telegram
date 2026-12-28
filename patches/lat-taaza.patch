@@ -1,0 +1,701 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatUpdate.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatUpdate.java
+new file mode 100644
+index 0000000..fc73890
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatUpdate.java
+@@ -0,0 +1,657 @@
++package org.telegram.ui.Accessibility;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.net.Uri;
++import android.os.Build;
++import android.provider.Settings;
++import android.text.TextUtils;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import androidx.core.content.FileProvider;
++
++import org.json.JSONObject;
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.ApplicationLoader;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.security.MessageDigest;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++/**
++ * Taaza: the update check.
++ *
++ * The app asks one fixed address, the feed, whether a newer build exists. The feed is written by
++ * the build itself, so it cannot describe something that was never produced. If the feed is stale
++ * the worst case is that the person is told there is nothing new, which is why the feed and the
++ * APK live in the same place and the build writes both.
++ *
++ * Nothing here installs anything by itself. Android does not allow that, and pretending otherwise
++ * would be a lie told to someone who cannot see the screen to check. What this does is: say what
++ * is available, download it with the fingerprint checked, and then hand it to Android's own
++ * installer, which asks him to confirm. The first time, Android also asks him to allow installs
++ * from this app, and we open that exact settings page so he does not have to find it.
++ *
++ * Everything it says out loud is written for the ear: whole sentences, sizes and progress in
++ * words, and no error codes.
++ */
++public class LatUpdate {
++
++    /** The feed. One line to change if the repository ever moves. */
++    public static final String FEED_URL =
++            "https://raw.githubusercontent.com/learnaccessiblethings/lat-telegram/main/feed/lat-talk.json";
++
++    private static final String PREFS = "lat_taaza";
++    private static final long DAY_MS = 24L * 60L * 60L * 1000L;
++    private static final int MAX_FEED_BYTES = 64 * 1024;
++    private static final String APK_NAME = "taaza-update.apk";
++
++    /** Results of a check. */
++    public static final int RESULT_NEW = 1;
++    public static final int RESULT_NONE = 2;
++    public static final int RESULT_FAILED = 3;
++
++    public interface Callback {
++        void done(int result);
++    }
++
++    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
++
++    private static boolean checkedThisRun;
++    private static boolean busy;
++    private static volatile boolean cancelRequested;
++
++    private static AlertDialog progressDialog;
++    private static TextView progressText;
++
++    private static SharedPreferences p() {
++        return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    /* ------------------------------------------------------------------ state */
++
++    public static int installedCode() {
++        try {
++            Context c = ApplicationLoader.applicationContext;
++            android.content.pm.PackageInfo info = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
++            if (Build.VERSION.SDK_INT >= 28) {
++                return (int) info.getLongVersionCode();
++            }
++            return info.versionCode;
++        } catch (Throwable t) {
++            return 0;
++        }
++    }
++
++    public static int availableCode() {
++        return p().getInt("code", 0);
++    }
++
++    public static String availableName() {
++        return p().getString("name", "");
++    }
++
++    public static String availableNotes() {
++        return p().getString("notes", "");
++    }
++
++    private static long availableSize() {
++        return p().getLong("size", 0L);
++    }
++
++    private static String availableUrl() {
++        return p().getString("url", "");
++    }
++
++    private static String availableSha() {
++        return p().getString("sha256", "");
++    }
++
++    public static boolean updateReady() {
++        return availableCode() > installedCode() && availableCode() > 0;
++    }
++
++    private static File apkFile() {
++        File dir = new File(ApplicationLoader.applicationContext.getFilesDir(), "cache");
++        if (!dir.exists()) {
++            dir.mkdirs();
++        }
++        return new File(dir, APK_NAME);
++    }
++
++    private static boolean downloaded() {
++        File f = apkFile();
++        return f.exists() && f.length() > 0 && p().getInt("downloaded_code", 0) == availableCode();
++    }
++
++    /** What the Settings row says under its name. Always a whole sentence, always true. */
++    public static String rowSubtitle() {
++        if (updateReady() && downloaded()) {
++            return "The update is downloaded. Activate to install it.";
++        }
++        if (updateReady()) {
++            String name = availableName();
++            if (TextUtils.isEmpty(name)) {
++                return "A newer version is ready. Activate to update.";
++            }
++            return "A newer version is ready, " + name + ". Activate to update.";
++        }
++        if (p().getLong("checked_at", 0L) == 0L) {
++            return "Check for a newer version";
++        }
++        if (p().getBoolean("last_failed", false)) {
++            return "The last check did not work. Activate to try again.";
++        }
++        return "You are on the newest version";
++    }
++
++    /* ------------------------------------------------------------------ entry points */
++
++    /**
++     * Called when the app comes to the front. Checks at most once a day by itself, and speaks up
++     * once per version. A version he said "not now" to is never mentioned again on its own, but
++     * the Settings row keeps showing it, because a person may change his mind.
++     */
++    public static void onAppResume(final Activity activity) {
++        if (activity == null || checkedThisRun) {
++            return;
++        }
++        checkedThisRun = true;
++        AndroidUtilities.runOnUIThread(() -> {
++            if (activity.isFinishing()) {
++                return;
++            }
++            if (updateReady()) {
++                maybePrompt(activity);
++                return;
++            }
++            if (System.currentTimeMillis() - p().getLong("checked_at", 0L) < DAY_MS) {
++                return;
++            }
++            check(activity, false, result -> {
++                if (result == RESULT_NEW && !activity.isFinishing()) {
++                    maybePrompt(activity);
++                }
++            });
++        }, 1500);
++    }
++
++    /** The Settings row was activated. */
++    public static void onRowTapped(final Activity activity) {
++        if (activity == null) {
++            return;
++        }
++        if (updateReady() && downloaded()) {
++            install(activity);
++            return;
++        }
++        if (updateReady()) {
++            showUpdateDialog(activity);
++            return;
++        }
++        Toast.makeText(activity, "Checking for a newer version", Toast.LENGTH_SHORT).show();
++        check(activity, true, result -> {
++            if (activity.isFinishing()) {
++                return;
++            }
++            if (result == RESULT_NEW) {
++                showUpdateDialog(activity);
++            } else if (result == RESULT_NONE) {
++                announce(activity, "Taaza", "You are on the newest version.");
++            } else {
++                announce(activity, "Taaza", "I could not check for updates. Your internet may be off. I will try again later.");
++            }
++        });
++    }
++
++    /* ------------------------------------------------------------------ the check */
++
++    public static void check(final Activity activity, boolean force, final Callback callback) {
++        if (busy) {
++            if (callback != null) {
++                callback.done(updateReady() ? RESULT_NEW : RESULT_FAILED);
++            }
++            return;
++        }
++        if (!force && System.currentTimeMillis() - p().getLong("checked_at", 0L) < DAY_MS && availableCode() > 0) {
++            if (callback != null) {
++                callback.done(updateReady() ? RESULT_NEW : RESULT_NONE);
++            }
++            return;
++        }
++        busy = true;
++        IO.execute(() -> {
++            int result;
++            try {
++                String body = httpGet(FEED_URL, MAX_FEED_BYTES);
++                JSONObject o = new JSONObject(body);
++                final int code = o.optInt("code", 0);
++                final String name = o.optString("name", "");
++                final String notes = o.optString("notes", "");
++                final String url = o.optString("url", "");
++                final long size = o.optLong("size", 0L);
++                final String sha = o.optString("sha256", "");
++                if (code <= 0 || TextUtils.isEmpty(url)) {
++                    throw new IllegalStateException("feed has no version");
++                }
++                final int installed = installedCode();
++                final int old = availableCode();
++                SharedPreferences.Editor e = p().edit()
++                        .putLong("checked_at", System.currentTimeMillis())
++                        .putBoolean("last_failed", false);
++                if (code > installed) {
++                    e.putInt("code", code).putString("name", name).putString("notes", notes)
++                            .putString("url", url).putLong("size", size).putString("sha256", sha);
++                    if (old != code) {
++                        // a new version appeared: he may be asked about this one
++                        e.putInt("prompted_code", 0).putInt("skipped_code", 0)
++                                .putInt("downloaded_code", 0);
++                    }
++                    result = RESULT_NEW;
++                } else {
++                    e.remove("code").remove("name").remove("notes").remove("url")
++                            .remove("size").remove("sha256");
++                    result = RESULT_NONE;
++                }
++                e.apply();
++            } catch (Throwable t) {
++                p().edit().putLong("checked_at", System.currentTimeMillis())
++                        .putBoolean("last_failed", true).apply();
++                result = RESULT_FAILED;
++            }
++            final int finalResult = result;
++            busy = false;
++            AndroidUtilities.runOnUIThread(() -> {
++                if (callback != null) {
++                    callback.done(finalResult);
++                }
++            });
++        });
++    }
++
++    /* ------------------------------------------------------------------ the dialog */
++
++    private static void maybePrompt(final Activity activity) {
++        if (!LatSettings.enabled() || !updateReady()) {
++            return;
++        }
++        int code = availableCode();
++        if (code == p().getInt("skipped_code", 0) || code == p().getInt("prompted_code", 0)) {
++            return;
++        }
++        p().edit().putInt("prompted_code", code).apply();
++        showUpdateDialog(activity);
++    }
++
++    private static void showUpdateDialog(final Activity activity) {
++        if (activity == null || activity.isFinishing()) {
++            return;
++        }
++        String name = availableName();
++        StringBuilder message = new StringBuilder();
++        message.append("A newer version of LAT Talk is ready.");
++        if (!TextUtils.isEmpty(name)) {
++            message.append(" It is version ").append(spokenVersion(name)).append(".");
++        }
++        String notes = availableNotes();
++        if (!TextUtils.isEmpty(notes)) {
++            message.append(" ").append(notes);
++        }
++        if (availableSize() > 0) {
++            message.append(" The download is about ").append(megabytesInWords(availableSize())).append(" megabytes.");
++        }
++        new AlertDialog.Builder(activity)
++                .setTitle("Taaza")
++                .setMessage(message.toString())
++                .setPositiveButton("Download and install", (d, w) -> download(activity))
++                .setNegativeButton("Not now", (d, w) -> p().edit().putInt("skipped_code", availableCode()).apply())
++                .setCancelable(true)
++                .show();
++    }
++
++    private static void showAllowDialog(final Activity activity) {
++        if (activity == null || activity.isFinishing()) {
++            return;
++        }
++        new AlertDialog.Builder(activity)
++                .setTitle("Taaza")
++                .setMessage("Android needs your permission once before it will let LAT Talk install an update. "
++                        + "Activate Continue, then turn on the switch that says Allow from this source, then come back. "
++                        + "Taaza will be waiting for you in Settings.")
++                .setPositiveButton("Continue", (d, w) -> {
++                    try {
++                        Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
++                                Uri.parse("package:" + activity.getPackageName()));
++                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++                        activity.startActivity(i);
++                    } catch (Throwable t) {
++                        announce(activity, "Taaza", "I could not open that settings page. It is in Android settings, under apps, LAT Talk, install unknown apps.");
++                    }
++                })
++                .setNegativeButton("Later", null)
++                .show();
++    }
++
++    /* ------------------------------------------------------------------ the download */
++
++    private static void download(final Activity activity) {
++        final String url = availableUrl();
++        if (TextUtils.isEmpty(url)) {
++            announce(activity, "Taaza", "There is no download address in the feed. I will try again later.");
++            return;
++        }
++        cancelRequested = false;
++        showProgress(activity, "Downloading. Starting.");
++        final File out = apkFile();
++        IO.execute(() -> {
++            try {
++                httpDownload(url, out, fraction -> AndroidUtilities.runOnUIThread(() ->
++                        setProgressText(progressInWords(fraction))));
++                final String want = availableSha();
++                if (!TextUtils.isEmpty(want)) {
++                    String got = sha256(out);
++                    if (!want.equalsIgnoreCase(got)) {
++                        out.delete();
++                        throw new IllegalStateException("fingerprint does not match");
++                    }
++                }
++                p().edit().putInt("downloaded_code", availableCode()).apply();
++                AndroidUtilities.runOnUIThread(() -> {
++                    hideProgress();
++                    if (activity.isFinishing()) {
++                        return;
++                    }
++                    LatCues.downloadFinished();
++                    install(activity);
++                });
++            } catch (Throwable t) {
++                final boolean stopped = cancelRequested;
++                cancelRequested = false;
++                out.delete();
++                p().edit().putInt("downloaded_code", 0).apply();
++                AndroidUtilities.runOnUIThread(() -> {
++                    hideProgress();
++                    if (stopped) {
++                        Toast.makeText(activity, "Download stopped.", Toast.LENGTH_SHORT).show();
++                        return;
++                    }
++                    LatCues.downloadFailed();
++                    if (!activity.isFinishing()) {
++                        announce(activity, "Taaza", "The download did not finish. Check your internet and try again from Settings.");
++                    }
++                });
++            }
++        });
++    }
++
++    private static void install(final Activity activity) {
++        try {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
++                    && !activity.getPackageManager().canRequestPackageInstalls()) {
++                showAllowDialog(activity);
++                return;
++            }
++            File file = apkFile();
++            Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".provider", file);
++            Intent i = new Intent(Intent.ACTION_VIEW);
++            i.setDataAndType(uri, "application/vnd.android.package-archive");
++            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
++            activity.startActivity(i);
++        } catch (Throwable t) {
++            announce(activity, "Taaza", "I could not open the installer. The update is downloaded, so you can try again from Settings.");
++        }
++    }
++
++    /* ------------------------------------------------------------------ progress */
++
++    private static void showProgress(final Activity activity, String text) {
++        hideProgress();
++        if (activity == null || activity.isFinishing()) {
++            return;
++        }
++        LinearLayout box = new LinearLayout(activity);
++        box.setOrientation(LinearLayout.VERTICAL);
++        box.setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), 0);
++        progressText = new TextView(activity);
++        progressText.setText(text);
++        progressText.setTextSize(16);
++        // a live region means TalkBack reads each new line by itself, without him having to hunt
++        progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
++        box.addView(progressText, new LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++        progressDialog = new AlertDialog.Builder(activity)
++                .setTitle("Taaza")
++                .setView(box)
++                .setCancelable(false)
++                .setNegativeButton("Stop", (d, w) -> {
++                    // an honest Stop: the download thread checks this flag, stops, and deletes
++                    // the part file, so the next attempt starts from zero rather than from a
++                    // half file that would fail its fingerprint anyway
++                    cancelRequested = true;
++                    hideProgress();
++                })
++                .show();
++    }
++
++    private static void setProgressText(String text) {
++        if (progressText != null) {
++            progressText.setText(text);
++        }
++    }
++
++    private static void hideProgress() {
++        if (progressDialog != null) {
++            try {
++                progressDialog.dismiss();
++            } catch (Throwable ignore) {
++            }
++            progressDialog = null;
++        }
++        progressText = null;
++    }
++
++    /* ------------------------------------------------------------------ words */
++
++    private static String progressInWords(double fraction) {
++        if (fraction < 0.02) {
++            return "Downloading.";
++        }
++        if (fraction < 0.30) {
++            return "Downloading, about a quarter done.";
++        }
++        if (fraction < 0.60) {
++            return "Downloading, about half done.";
++        }
++        if (fraction < 0.85) {
++            return "Downloading, about three quarters done.";
++        }
++        return "Downloading, nearly finished.";
++    }
++
++    private static String megabytesInWords(long bytes) {
++        long mb = Math.round(bytes / (1024.0 * 1024.0));
++        return words((int) mb);
++    }
++
++    /** A version name read aloud: "0.1.3" is heard as "zero point one point three". */
++    private static String spokenVersion(String name) {
++        if (TextUtils.isEmpty(name)) {
++            return name;
++        }
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < name.length(); i++) {
++            char c = name.charAt(i);
++            if (c == '.') {
++                sb.append(" point ");
++            } else {
++                sb.append(c);
++            }
++        }
++        return sb.toString();
++    }
++
++    private static final String[] ONES = {
++            "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
++            "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
++            "seventeen", "eighteen", "nineteen"
++    };
++    private static final String[] TENS = {
++            "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"
++    };
++
++    private static String words(int n) {
++        if (n < 0) {
++            return String.valueOf(n);
++        }
++        if (n < 20) {
++            return ONES[n];
++        }
++        if (n < 100) {
++            int t = n / 10, r = n % 10;
++            return r == 0 ? TENS[t] : TENS[t] + " " + ONES[r];
++        }
++        if (n < 1000) {
++            int h = n / 100, r = n % 100;
++            String head = ONES[h] + " hundred";
++            return r == 0 ? head : head + " and " + words(r);
++        }
++        return String.valueOf(n);
++    }
++
++    /* ------------------------------------------------------------------ plumbing */
++
++    private static int dp(Context c, int v) {
++        return (int) (v * c.getResources().getDisplayMetrics().density);
++    }
++
++    private static void announce(Activity activity, String title, String message) {
++        if (activity == null || activity.isFinishing()) {
++            return;
++        }
++        try {
++            new AlertDialog.Builder(activity)
++                    .setTitle(title)
++                    .setMessage(message)
++                    .setPositiveButton("Close", null)
++                    .show();
++        } catch (Throwable ignore) {
++        }
++    }
++
++    private static String httpGet(String address, int maxBytes) throws Exception {
++        HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
++        c.setConnectTimeout(10000);
++        c.setReadTimeout(15000);
++        c.setInstanceFollowRedirects(true);
++        c.setRequestProperty("User-Agent", "LAT-Talk-Taaza");
++        c.setRequestProperty("Cache-Control", "no-cache");
++        int status = c.getResponseCode();
++        if (status < 200 || status >= 300) {
++            throw new IllegalStateException("HTTP " + status);
++        }
++        InputStream in = c.getInputStream();
++        try {
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            byte[] buf = new byte[8192];
++            int n, total = 0;
++            while ((n = in.read(buf)) > 0) {
++                total += n;
++                if (total > maxBytes) {
++                    throw new IllegalStateException("feed too big");
++                }
++                out.write(buf, 0, n);
++            }
++            return out.toString("UTF-8");
++        } finally {
++            try {
++                in.close();
++            } catch (Throwable ignore) {
++            }
++            c.disconnect();
++        }
++    }
++
++    private interface Progress {
++        void onFraction(double fraction);
++    }
++
++    private static void httpDownload(String address, File out, Progress progress) throws Exception {
++        HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
++        c.setConnectTimeout(15000);
++        c.setReadTimeout(30000);
++        c.setInstanceFollowRedirects(true);
++        c.setRequestProperty("User-Agent", "LAT-Talk-Taaza");
++        int status = c.getResponseCode();
++        if (status < 200 || status >= 300) {
++            throw new IllegalStateException("HTTP " + status);
++        }
++        long total = c.getContentLengthLong();
++        InputStream in = c.getInputStream();
++        FileOutputStream fos = new FileOutputStream(out);
++        try {
++            byte[] buf = new byte[64 * 1024];
++            long done = 0;
++            int n;
++            while ((n = in.read(buf)) > 0) {
++                if (cancelRequested) {
++                    throw new IllegalStateException("cancelled");
++                }
++                fos.write(buf, 0, n);
++                done += n;
++                if (total > 0) {
++                    progress.onFraction((double) done / (double) total);
++                }
++            }
++            fos.flush();
++        } finally {
++            try {
++                fos.close();
++            } catch (Throwable ignore) {
++            }
++            try {
++                in.close();
++            } catch (Throwable ignore) {
++            }
++            c.disconnect();
++        }
++        if (out.length() <= 0) {
++            throw new IllegalStateException("empty download");
++        }
++    }
++
++    private static String sha256(File file) throws Exception {
++        MessageDigest digest = MessageDigest.getInstance("SHA-256");
++        InputStream in = new java.io.FileInputStream(file);
++        try {
++            byte[] buf = new byte[64 * 1024];
++            int n;
++            while ((n = in.read(buf)) > 0) {
++                digest.update(buf, 0, n);
++            }
++        } finally {
++            try {
++                in.close();
++            } catch (Throwable ignore) {
++            }
++        }
++        byte[] d = digest.digest();
++        StringBuilder sb = new StringBuilder();
++        for (byte b : d) {
++            sb.append(String.format("%02x", b));
++        }
++        return sb.toString();
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 52638cf..4710eeb 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -7234,6 +7234,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+     @Override
+     protected void onResume() {
+         super.onResume();
++        // Taaza asks the feed at most once a day and speaks up once per version. It never
++        // installs anything by itself; Android would not allow that.
++        org.telegram.ui.Accessibility.LatUpdate.onAppResume(this);
+         WidgetMedia.onAppPaused(false);
+         isResumed = true;
+         PipCoordinator.getInstance().onActivityResume(this);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+index 88a11bc..ec7386d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -853,6 +853,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+         items.add(UItem.asShadow(null));
+         items.add(UItem.asHeader("Accessibility"));
+         items.add(SettingCell.Factory.of(90, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, 0, "Accessibility settings"));
++        // Taaza: the update check. The line under the name is always the current truth, so a
++        // person who said "not now" can still find the update later without waiting for us.
++        items.add(SettingCell.Factory.of(91, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, 0, "Taaza", org.telegram.ui.Accessibility.LatUpdate.rowSubtitle()));
+         items.add(UItem.asCustomShadow(versionView));
+     }
+ 
+@@ -915,6 +918,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             case 90:
+                 getParentActivity().startActivity(new android.content.Intent(getParentActivity(), org.telegram.ui.Accessibility.LatAccessibilityActivity.class));
+                 break;
++            case 91:
++                org.telegram.ui.Accessibility.LatUpdate.onRowTapped(getParentActivity());
++                break;
+             case 1:
+                 presentSettingFragment(new UserInfoActivity());
+                 break;
