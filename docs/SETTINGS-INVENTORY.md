@@ -80,12 +80,63 @@ All: Missing.
 23. Theme and dark mode, chat wallpaper, text size, message corners, animations, chat background for each chat
 All: Missing.
 
-## A3. Counts
+## A3. How our own settings are organised (his rules, 28 Dec 2026)
+
+He set four rules for the client, the same ones he set for LAT Kit, and they decide the shape of our
+screen:
+
+1. The UI must not be confusing, and functions must actually work.
+2. No accessibility risk.
+3. Nothing missing from settings, and where an existing Telegram setting has a gap or a bug, we fix
+   it rather than working around it.
+4. Reader settings and text-to-speech settings are separate groups, never mixed, and no setting
+   appears twice.
+
+Our screen as built (`LatAccessibilityActivity`) has five groups, in this order:
+
+| Group | What is in it | Kind |
+|---|---|---|
+| Accessibility | The master switch, and a sentence saying everything stays on this phone | Reader |
+| What I hear in the chat list | Eleven parts, each with an on-off checkbox and Up and Down buttons | Reader |
+| What I hear in a message | Nine parts, same controls | Reader |
+| Reading and speed | One-swipe message, fast drawing, focus the message box, short attach panel, auto-play next voice | Reader |
+| Sounds and vibration | Sound cues, vibration cues, percentage announcements | Reader |
+
+Every one of those is a reader setting. There is no speech setting yet, so rule 4 holds by default,
+and the rule to keep is this: the day we add anything that changes a spoken voice, a speech rate or
+a TTS engine, it gets its own group called Speech, it does not sit inside the reader groups, and it
+does not duplicate a voice setting that already exists in Telegram's own settings. Where Telegram
+already owns a voice setting, our screen links to it instead of copying it.
+
+No setting appears twice today: the two order screens share one stored order per list, and every
+behaviour switch is a single row.
+
+## A4. Gaps in Telegram's own settings we fix, not work around
+
+Rule 3 in practice. Each of these is a Telegram behaviour a screen-reader user hits, and each is on
+our list as a fix inside the control rather than a separate screen that talks around it. The first
+five are described as real problems in blindGram's own documentation, which is why they are here and
+not guessed.
+
+| Gap in Telegram | What we do | Status |
+|---|---|---|
+| The voice message position slider cannot be adjusted by a screen reader | Make the slider itself adjustable, with its own focus stop | Missing |
+| A long press is the hardest gesture for a screen reader, and the message menu needs one | A single tap opens the menu, and the same actions exist as screen-reader actions | In code |
+| The chat row shows a short preview, so the last message is cut off | Read the whole last message, switchable and reorderable | In code |
+| Folder tabs are a strip that is hard to reach and hard to read | Folders open as a dialog list instead of a tab strip | Missing |
+| Member and view counts are rounded, so the number is wrong | Read the exact number | Missing |
+| The search field turns into an input while scrolling, so the header shifts | Keep search as a button | Missing |
+| Every message time carries the date, which is noise inside a chat | Time alone for today, date when the day changes | Partial (time part exists, date logic does not) |
+| Telegram's reorder screens are drag and drop | Every order change has Up and Down buttons | In code |
+| Settings switches announce a label but not always their state | Every switch reports its state separately and a change is confirmed by a cue | Partial (cues exist, state reporting depends on the control) |
+
+## A5. Counts
 
 - Top-level settings rows exposed: **25** (24 Telegram + 1 ours)
 - Named sub-areas: **23** (eight privacy, seven notification, six data, one appearance, one folders)
 - Total areas counted: **48**
 - Ear-tested by anyone: **0**
+- Gaps in Telegram's own settings we have committed to fixing rather than working around: **9** (2 in code, 2 partial, 5 missing)
 - In code and waiting for an ear test: **1** (our own accessibility screen)
 - Pending: **47**
 

@@ -79,7 +79,28 @@ What to report:
 - On the voice note: was there a sound at the start and at the end of recording, and did the send
   confirm itself?
 
-## 6. What to send back
+## 6. The four rules he set (5 minutes)
+
+These are not extra features; they decide whether the build is acceptable at all.
+
+1. **Nothing confusing, everything works.** Open the accessibility settings from Telegram's own
+   Settings, then from the app menu. Both should land on the same screen. Walk it once: does any row
+   leave him unsure what it does? Does switching one change something he can hear?
+2. **No accessibility risk.** Two things could hurt. Switching the master switch off should make the
+   app behave like ordinary Telegram, and switching it back on should restore everything without a
+   restart. Then check that nothing traps focus or takes over a gesture he needs.
+3. **Nothing missing, and Telegram's own gaps fixed rather than worked around.** Three to try now,
+   because they are already built: a single tap on a message opens its menu (no long press); the chat
+   list row reads the whole last message; the order screens move a part with Up and Down instead of
+   dragging.
+4. **Reader settings and speech settings are separate.** Our screen has five groups and all of them
+   are reader settings today. He should hear a heading for each group, no row twice, and no speech or
+   voice row inside a reader group. If a voice setting ever appears there, that is a failure.
+
+What to report: which row confused him, which switch did nothing, and whether any row said the same
+thing twice.
+
+## 7. What to send back
 
 Voice notes are fine, in any order, and he does not need to be polite about it. The most useful
 report is one line per problem with the exact words he heard: "in the chat list, the third row says
