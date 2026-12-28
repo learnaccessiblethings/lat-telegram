@@ -1,18 +1,23 @@
 # Build the LAT accessible Telegram client.
 #
 # This repository holds our work only: the accessibility layer and a patch against Telegram's
-# official Android source. Each build clones that source, applies the patch, and compiles.
-# Nothing from Telegram's source is stored here, which keeps the repository small and makes
-# tracking upstream a one-line change (UPSTREAM_REF).
+# official Android source. Each build fetches that source at a pinned commit, applies the patch,
+# copies our files in, and compiles. Nothing from Telegram's source is stored here, which keeps
+# the repository small and makes tracking upstream a one-line change (UPSTREAM_REF).
 #
-# Secrets needed for a release build:
-#   KEYSTORE_BASE64        base64 of the release keystore
-#   RELEASE_STORE_PASSWORD
-#   RELEASE_KEY_ALIAS
-#   RELEASE_KEY_PASSWORD
-#   GOOGLE_SERVICES_JSON   contents of google-services.json
-#   API_ID                 Telegram api_id (a number)
-#   API_HASH               Telegram api_hash
+# Secrets, all optional for a test build, all needed for one that can sign in:
+#   API_ID                   Telegram api_id (a number)
+#   API_HASH                 Telegram api_hash
+#   KEYSTORE_BASE64          base64 of our own release keystore
+#   RELEASE_STORE_PASSWORD   keystore password
+#   RELEASE_KEY_ALIAS        key alias inside it
+#   RELEASE_KEY_PASSWORD     key password
+#   GOOGLE_SERVICES_JSON     contents of google-services.json (push notifications)
+#
+# A build without API_ID and API_HASH still compiles, but it carries Telegram's sample
+# credentials, which the servers rate limit: it can never complete a sign-in. The warning in
+# the log says so. A build without the keystore is signed with the sample key from Telegram's
+# source, so a later build signed with our own key cannot install over it.
 
 name: build
 
@@ -36,7 +41,11 @@ concurrency:
 
 env:
   UPSTREAM_REPO: https://github.com/DrKLO/Telegram.git
-  UPSTREAM_REF: master
+  # Pinned to the commit that bumps Telegram to 13.4.6 (7421), the version our patch is written
+  # against. Bumping it means re-testing the patch, then changing this one line.
+  UPSTREAM_REF: 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7
+  APP_LABEL: LAT Talk
+  APK_NAME: LAT-Talk-0.1.apk
 
 jobs:
   debug:
@@ -51,14 +60,81 @@ jobs:
       - name: Fetch Telegram's source and apply our work
         run: |
           set -euo pipefail
-          git clone --depth 1 --recursive --shallow-submodules \
-            --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" telegram
+          git init --quiet telegram
           cd telegram
+          git fetch --quiet --depth 1 "$UPSTREAM_REPO" "$UPSTREAM_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          git submodule --quiet update --init --recursive --depth 1
+          echo "Telegram source at $(git rev-parse HEAD), APP_VERSION_NAME=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2)"
+
           git apply --verbose "$GITHUB_WORKSPACE/patches/0001-lat-accessibility.patch"
           mkdir -p TMessagesProj/src/main/java/org/telegram/ui/Accessibility
           cp -v "$GITHUB_WORKSPACE"/src/org/telegram/ui/Accessibility/*.java \
                 TMessagesProj/src/main/java/org/telegram/ui/Accessibility/
-          git --no-pager diff --stat
+
+          # Our name on the home screen and in the app switcher, instead of "Telegram".
+          python3 - "$APP_LABEL" <<'PY'
+          import sys, re
+          label = sys.argv[1]
+          p = "TMessagesProj/src/main/res/values/strings.xml"
+          s = open(p, encoding="utf-8").read()
+          s2, n = re.subn(r'<string name="AppName">[^<]*</string>',
+                          '<string name="AppName">%s</string>' % label, s, count=1)
+          if n != 1:
+              raise SystemExit("could not find the AppName string - Telegram's resource file changed")
+          open(p, "w", encoding="utf-8").write(s2)
+          print("app name set to", label)
+          PY
+
+      - name: Telegram credentials
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          set -euo pipefail
+          BV=telegram/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          if [ -z "${API_ID:-}" ] || [ -z "${API_HASH:-}" ]; then
+            echo "::warning::API_ID or API_HASH is not set, so this build keeps Telegram's sample credentials and cannot sign in."
+            grep -n -E 'APP_ID|APP_HASH' "$BV" | head -3
+            exit 0
+          fi
+          python3 - "$BV" <<'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          s, a = re.subn(r"APP_ID\s*=\s*\d+", "APP_ID = %s" % os.environ["API_ID"], s)
+          s, b = re.subn(r'APP_HASH\s*=\s*"[^"]*"', 'APP_HASH = "%s"' % os.environ["API_HASH"], s)
+          if a != 1 or b != 1:
+              raise SystemExit("could not rewrite the credentials in BuildVars.java")
+          open(p, "w", encoding="utf-8").write(s)
+          print("credentials written from secrets")
+          PY
+          grep -n -E 'APP_ID|APP_HASH' "$BV" | head -3
+
+      - name: Use our own signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::warning::No KEYSTORE_BASE64 secret, so this build is signed with the sample key from Telegram's source. A later build signed with our own key will not install over it."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > telegram/TMessagesProj/config/release.keystore
+          python3 - telegram/gradle.properties <<'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          for key in ("RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
+              s, n = re.subn(r"^%s=.*$" % key, "%s=%s" % (key, os.environ[key]), s, flags=re.M)
+              if n != 1:
+                  raise SystemExit("could not set %s in gradle.properties" % key)
+          open(p, "w", encoding="utf-8").write(s)
+          print("signing values set from secrets")
+          PY
 
       # A placeholder Firebase config. Telegram's app module runs the Google Services plugin,
       # which refuses to build without a client entry for our own package name; the file that
@@ -140,7 +216,8 @@ jobs:
           set -euo pipefail
           TAG="test-build-${{ github.run_number }}"
           APK=$(ls telegram/TMessagesProj_App/build/outputs/apk/afat/debug/*.apk | head -1)
-          gh release create "$TAG" "$APK" \
+          cp "$APK" "$APK_NAME"
+          gh release create "$TAG" "$APK_NAME" \
             --title "Test build ${{ github.run_number }} - not tested on a phone yet" \
             --prerelease \
             --notes "A test build of the accessible Telegram client. It is an early build: it has not been run on a phone, and it is expected to have problems. To install it, download the .apk below, then open it and allow installing unknown apps when Android asks."
@@ -156,34 +233,88 @@ jobs:
 
       - name: Fetch Telegram's source and apply our work
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          API_ID: ${{ secrets.API_ID }}
-          API_HASH: ${{ secrets.API_HASH }}
         run: |
           set -euo pipefail
-          git clone --depth 1 --recursive --shallow-submodules \
-            --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" telegram
+          git init --quiet telegram
           cd telegram
+          git fetch --quiet --depth 1 "$UPSTREAM_REPO" "$UPSTREAM_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          git submodule --quiet update --init --recursive --depth 1
+          echo "Telegram source at $(git rev-parse HEAD), APP_VERSION_NAME=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2)"
+
           git apply --verbose "$GITHUB_WORKSPACE/patches/0001-lat-accessibility.patch"
           mkdir -p TMessagesProj/src/main/java/org/telegram/ui/Accessibility
           cp -v "$GITHUB_WORKSPACE"/src/org/telegram/ui/Accessibility/*.java \
                 TMessagesProj/src/main/java/org/telegram/ui/Accessibility/
 
-          # Signing key and Firebase config, from secrets, never from the repository.
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore
-          printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj_App/google-services.json
+          python3 - "$APP_LABEL" <<'PY'
+          import sys, re
+          label = sys.argv[1]
+          p = "TMessagesProj/src/main/res/values/strings.xml"
+          s = open(p, encoding="utf-8").read()
+          s2, n = re.subn(r'<string name="AppName">[^<]*</string>',
+                          '<string name="AppName">%s</string>' % label, s, count=1)
+          if n != 1:
+              raise SystemExit("could not find the AppName string - Telegram's resource file changed")
+          open(p, "w", encoding="utf-8").write(s2)
+          print("app name set to", label)
+          PY
 
-          # Telegram ships a sample api_id that is rate limited on the server side.
-          python3 - "$PWD/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java" <<'PY'
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > TMessagesProj_App/google-services.json
+            echo "Firebase config written from secrets"
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON is not set, so push notifications will not work in this build."
+          fi
+
+      - name: Telegram credentials
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          set -euo pipefail
+          BV=telegram/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          if [ -z "${API_ID:-}" ] || [ -z "${API_HASH:-}" ]; then
+            echo "::error::A release build needs API_ID and API_HASH; without them the app cannot sign in."
+            exit 1
+          fi
+          python3 - "$BV" <<'PY'
           import os, re, sys
           p = sys.argv[1]
           s = open(p, encoding="utf-8").read()
-          s = re.sub(r"APP_ID\s*=\s*\d+", "APP_ID = %s" % os.environ["API_ID"], s)
-          s = re.sub(r'APP_HASH\s*=\s*"[^"]*"', 'APP_HASH = "%s"' % os.environ["API_HASH"], s)
+          s, a = re.subn(r"APP_ID\s*=\s*\d+", "APP_ID = %s" % os.environ["API_ID"], s)
+          s, b = re.subn(r'APP_HASH\s*=\s*"[^"]*"', 'APP_HASH = "%s"' % os.environ["API_HASH"], s)
+          if a != 1 or b != 1:
+              raise SystemExit("could not rewrite the credentials in BuildVars.java")
           open(p, "w", encoding="utf-8").write(s)
+          print("credentials written from secrets")
           PY
-          grep -n -E 'APP_ID|APP_HASH' TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+
+      - name: Use our own signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::error::A release build needs KEYSTORE_BASE64 and the three signing secrets."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > telegram/TMessagesProj/config/release.keystore
+          python3 - telegram/gradle.properties <<'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          for key in ("RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD"):
+              s, n = re.subn(r"^%s=.*$" % key, "%s=%s" % (key, os.environ[key]), s, flags=re.M)
+              if n != 1:
+                  raise SystemExit("could not set %s in gradle.properties" % key)
+          open(p, "w", encoding="utf-8").write(s)
+          print("signing values set from secrets")
+          PY
 
       - uses: actions/setup-java@v4
         with:
@@ -205,10 +336,6 @@ jobs:
 
       - name: Build release APK
         working-directory: telegram
-        env:
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           ./gradlew --no-daemon :TMessagesProj_App:assembleAfatRelease \
@@ -226,5 +353,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="build-$(date -u +%Y%m%d-%H%M)"
-          gh release create "$TAG" telegram/TMessagesProj_App/build/outputs/apk/afat/release/*.apk \
+          APK=$(ls telegram/TMessagesProj_App/build/outputs/apk/afat/release/*.apk | head -1)
+          cp "$APK" "$APK_NAME"
+          gh release create "$TAG" "$APK_NAME" \
             --title "$TAG" --notes "Automatic build."
