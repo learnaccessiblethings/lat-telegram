@@ -172,7 +172,7 @@ index 0000000..fc73890
 +     * the Settings row keeps showing it, because a person may change his mind.
 +     */
 +    public static void onAppResume(final Activity activity) {
-+        if (activity == null || checkedThisRun) {
++        if (!LatBuild.SIDELOAD_ONLY || activity == null || checkedThisRun) {
 +            return;
 +        }
 +        checkedThisRun = true;
@@ -679,13 +679,15 @@ diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b
 index 88a11bc..ec7386d 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
-@@ -853,6 +853,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+@@ -853,6 +853,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
          items.add(UItem.asShadow(null));
          items.add(UItem.asHeader("Accessibility"));
          items.add(SettingCell.Factory.of(90, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, 0, "Accessibility settings"));
 +        // Taaza: the update check. The line under the name is always the current truth, so a
 +        // person who said "not now" can still find the update later without waiting for us.
-+        items.add(SettingCell.Factory.of(91, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, 0, "Taaza", org.telegram.ui.Accessibility.LatUpdate.rowSubtitle()));
++        if (org.telegram.ui.Accessibility.LatBuild.SIDELOAD_ONLY) {
++            items.add(SettingCell.Factory.of(91, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, 0, "Taaza", org.telegram.ui.Accessibility.LatUpdate.rowSubtitle()));
++        }
          items.add(UItem.asCustomShadow(versionView));
      }
  

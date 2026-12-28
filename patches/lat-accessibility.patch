@@ -41,7 +41,7 @@ new file mode 100644
 index 0000000..14e2e43
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,239 @@
 +package org.telegram.ui.Accessibility;
 +
 +import android.app.Activity;
@@ -121,6 +121,7 @@ index 0000000..14e2e43
 +        addTitle("Accessibility");
 +        addParagraph("These settings live on this phone. They change nothing in your Telegram account, "
 +                + "and switching the first one off makes the app behave like ordinary Telegram.");
++        addParagraph(getString(R.string.lat_unofficial_notice));
 +
 +        addSwitch("Use the accessibility settings", LatSettings.enabled(), (buttonView, isChecked) -> {
 +            LatSettings.setEnabled(isChecked);
@@ -563,7 +564,7 @@ new file mode 100644
 index 0000000..c9173ac
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,156 @@
 +package org.telegram.ui.Accessibility;
 +
 +import android.text.TextUtils;
@@ -596,6 +597,9 @@ index 0000000..c9173ac
 +        CharSequence text = msg.messageText;
 +        if (TextUtils.isEmpty(text) && !TextUtils.isEmpty(msg.caption)) {
 +            text = msg.caption;
++        }
++        if (msg.isSponsored()) {
++            text = "Sponsored. " + (text == null ? "" : text);
 +        }
 +        out.add(LatParts.MSG_TEXT, text);
 +
@@ -1205,3 +1209,23 @@ index bc4d48b..e255dfb 100644
  IS_PRIVATE=false
  RELEASE_KEY_PASSWORD=android
  RELEASE_KEY_ALIAS=androidkey
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatBuild.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatBuild.java
+new file mode 100644
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatBuild.java
+@@ -0,0 +1,15 @@
++package org.telegram.ui.Accessibility;
++
++/**
++ * One switch for everything that only makes sense when the app is installed from our own link
++ * rather than from a store. The update check is the only thing behind it today; anything added
++ * later that a store forbids goes here too, so removing it is one edit and not a hunt.
++ */
++public class LatBuild {
++
++    /** True for the builds we publish as a download link. Set to false for a store build. */
++    public static final boolean SIDELOAD_ONLY = true;
++
++    private LatBuild() {
++    }
++}
