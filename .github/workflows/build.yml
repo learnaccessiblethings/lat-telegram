@@ -225,32 +225,6 @@ jobs:
           ./gradlew --no-daemon :TMessagesProj_App:assembleAfatDebug \
             -PABIS="${{ inputs.abis || 'arm64-v8a' }}"
 
-      # Compress the code. Gradle stores the dex files uncompressed in a debug APK, so this one
-      # step takes the download from about 119 MB to about 69 MB without touching a line of the
-      # app. It must be followed by alignment and signing, which is why it sits here.
-      - name: Make the app smaller by compressing the code
-        env:
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ ! -f telegram/TMessagesProj/config/release.keystore ]; then
-            echo "::warning::No keystore, so the APK is left as Gradle made it. Repacking needs re-signing."
-            exit 0
-          fi
-          APK=$(ls telegram/TMessagesProj_App/build/outputs/apk/afat/debug/*.apk | head -1)
-          python3 tools/repack.py "$APK" "$RUNNER_TEMP/lat-small.apk"
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/zipalign" -f -p 4 "$RUNNER_TEMP/lat-small.apk" "$RUNNER_TEMP/lat-aligned.apk"
-          "$BT/apksigner" sign --ks telegram/TMessagesProj/config/release.keystore \
-            --ks-pass "pass:$RELEASE_STORE_PASSWORD" \
-            --key-pass "pass:$RELEASE_KEY_PASSWORD" \
-            --ks-key-alias "$RELEASE_KEY_ALIAS" \
-            --out "$APK" "$RUNNER_TEMP/lat-aligned.apk"
-          "$BT/apksigner" verify "$APK"
-          ls -l "$APK"
-
       - uses: actions/upload-artifact@v4
         with:
           name: lat-debug-apk
