@@ -50,6 +50,18 @@ public class LatActions {
         if (cell == null) {
             return false;
         }
+        if (action == AccessibilityNodeInfo.ACTION_CLICK && action != ACTION_COPY_TEXT && action != ACTION_MESSAGE_OPTIONS) {
+            // A double tap with TalkBack is a plain tap to the app. On a text message that does
+            // nothing, so it opens the message menu instead of needing a long press. Messages
+            // that carry something to open - a photo, a file, a location - keep the tap they
+            // already had, and reach the menu through "Message actions".
+            MessageObject msg = lastMessage == null ? null : lastMessage.get();
+            if (msg == null || !msg.isMediaEmpty() || cell.getDelegate() == null) {
+                return false;
+            }
+            cell.getDelegate().didLongPress(cell, cell.getWidth() / 2f, cell.getHeight() / 2f);
+            return true;
+        }
         if (action == ACTION_MESSAGE_OPTIONS) {
             // Same path as a long press: opens the message menu, which is fully labelled.
             if (cell.getDelegate() != null) {

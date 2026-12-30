@@ -10,7 +10,7 @@ because later patches touch files earlier ones created.
 | `lat-branding.patch` | name, our adaptive icon and the five legacy launcher PNGs (normal and round), launch splash, stories placeholder, notification icon, notice strings, Telegram's own marks removed |
 | `lat-rnnoise.patch` | RNNoise on recordings (BSD-3, already compiled into Telegram), an 85 Hz rumble filter before it, a settings row |
 | `lat-taaza.patch` | `LatUpdate`: one check a day against `feed/lat-talk.json`, download, sha256 check, install prompt. Guarded by `LatBuild.SIDELOAD_ONLY` |
-| `lat-chatlist.patch` | chat list slice one: folders as a dialog, last folder remembered. **Not in `order.txt` yet** |
+| `lat-reading.patch` | the message sentence wins over Telegram's own, emoji by name, link stops with the address, the whole last message in a chat row, folders as a dialog, no stories row, the message box and the recording cues |
 
 ## Regenerating a patch
 

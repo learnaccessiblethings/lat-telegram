@@ -4,3 +4,4 @@ lat-accessibility.patch
 lat-branding.patch
 lat-rnnoise.patch
 lat-taaza.patch
+lat-reading.patch

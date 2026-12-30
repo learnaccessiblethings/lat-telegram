@@ -113,4 +113,18 @@ public class LatSettings {
     public static void setAutoPlayNextVoice(boolean v) {
         p().edit().putBoolean("autoplay_voice", v).apply();
     }
+
+    /* ---------- emoji ---------- */
+
+    public static String emojiLanguage() {
+        return p().getString("emoji_lang", "en");
+    }
+
+    public static void setEmojiLanguage(String v) {
+        p().edit().putString("emoji_lang", v).apply();
+    }
+
+    public static boolean emojiHindi() {
+        return "hi".equals(emojiLanguage());
+    }
 }

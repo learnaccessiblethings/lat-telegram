@@ -1,46 +1,43 @@
-# Handoff, 29 December 2026, 09:00
+# Handoff, 30 December 2026, build 16
 
-## Where the app is
+Version 0.1.4, code 5. `patches/lat-reading.patch` is the only new work; everything before it
+is unchanged.
 
-Version 0.1.3 is published and verified on the file itself: release `v0.1.3-build-15`, 119,401,191
-bytes, sha256 `afcaef0b4bf1cb8082c7f53445effbb4f3a6b28ba146b1e5167a077225a7212b`, package
-`com.learnaccessiblethings.lat.beta`, versionName 0.1.3, versionCode 49 on the device, label
-`LAT Talk`, arm64-v8a, feed code 4. Mohammed has the link.
+## What build 16 changes
 
-It is Telegram's app with four patches: our reading of the chat list and of each message with
-ordering screens, our own name and icons and splash, a noise cleaner on recorded voice notes, and
-a daily update check behind the sideload flag. Sponsored channel posts are spoken with the word
-"Sponsored" before them and are otherwise untouched.
+The finding that shaped it: Telegram's own `Cells/ChatMessageAccessibilityNodeProvider` builds the
+message sentence and overwrote the text our patch set on the cell, so build 15 read Telegram's
+sentence and our message order and message parts never applied. The chat list was ours, the chat
+was Telegram's. `lat-reading.patch` makes our sentence the one that survives, which is what turns
+the ordering screens into something a person can hear.
 
-**Not one feature has been ear tested.** Everything above is verified as a file, not as an
-experience.
+- Message sentence: ours wins (`ChatMessageAccessibilityNodeProvider`, HOST_VIEW_ID branch).
+- Emoji spoken by name from a built-in table of 178 common emoji, English or Hindi
+  (`Accessibility/LatEmoji.java`, switch in the settings screen). Anything outside the table stays
+  the character it is.
+- Link stops on every Android version, each saying "Open link 1 of 3, <address>". The sentence
+  keeps the visible words too; that was his decision on 28 December.
+- The quoted part of a reply is no longer in the sentence, because Telegram already gives it its
+  own stop.
+- The chat row reads the whole last message instead of the part that fits one drawn line.
+- Folders: one header button opens the list as a dialog; the tab strip is hidden.
+- The stories row is not shown.
+- Message box: send button labelled "Send message"; the hint names the person being replied to;
+  the keyboard opens on a touch of the box, not on its own.
+- Recording: a tone when it starts, and "Paused, N seconds recorded" on pause.
+- A double tap with TalkBack on a text message opens the message menu, so no long press.
 
-## What the three-day test must answer first
+Everything is behind the one master switch (`LatSettings.enabled()`, on by default). With it off,
+every guard returns before doing anything and the app behaves like ordinary Telegram.
 
-1. **Does a call arrive while the app is closed?** This is the question, because of the
-   placeholder Firebase config: with no push, a call or a message may never arrive when the app
-   is not running, which makes the app unusable as a replacement for Telegram however good the
-   screens are. If the answer is no, a real Firebase project is the next work, not a feature.
-2. Can he answer or decline a call by ear once it does arrive.
-3. Does the chat list read once, in his own order, and does a voice note record and play back
-   with the noise cleaner on.
-4. Does the update check (Taaza in settings) show a true sentence and do nothing else.
+## Deliberately not done
 
-## What I would do next, in order
+- Review-before-send for voice notes. The recording UI is about 600 lines of customised touch
+  handling; a wrong edit breaks recording entirely. It needs a run that reads that flow properly.
+- The position slider: stock Telegram already adjusts it.
+- A raw single-finger tap for the menu, without TalkBack. TalkBack's double tap covers the case.
 
-1. Read the ear-test notes and fix what he actually heard, before adding anything.
-2. The links-and-numbers block, designed and settled with Aji (see `links-and-numbers.md`):
-   the message reads exactly as written, then action stops follow it, each saying the action,
-   which one it is, and the full address or number. Never dials by itself.
-3. The real Firebase project, if the call question comes back as "no calls arrive", because
-   everything else is decoration until the phone can reach him.
+## Next
 
-## Things that will bite a fresh agent
-
-- Only a build tells you the code compiles. The pre-flight check does not.
-- A staged file is not a staged decision: if a change is parked, delete it from the file, do not
-  leave it waiting in the working copy. That mistake nearly shipped the compression step.
-- The token needs Contents, Actions and Workflows. Without Actions the dispatch fails silently;
-  without Workflows any change under `.github/workflows` is refused.
-- The build takes about fifty minutes. Report a failure before fixing it.
-- Delete the token file from the sandbox as soon as the work is done.
+Ear-test build 16. Then the review-before-send panel, and the Firebase question from the 29
+December handoff, which is still the one that decides whether this app can replace Telegram.

@@ -31,17 +31,14 @@ public class LatMessageText {
         if (TextUtils.isEmpty(text) && !TextUtils.isEmpty(msg.caption)) {
             text = msg.caption;
         }
+        if (msg.isSponsored()) {
+            text = "Sponsored. " + (text == null ? "" : text);
+        }
         out.add(LatParts.MSG_TEXT, text);
 
-        if (msg.replyMessageObject != null) {
-            String who = senderName(msg.replyMessageObject, account);
-            CharSequence quoted = msg.replyMessageObject.messageText;
-            String reply = TextUtils.isEmpty(who) ? "reply" : "reply to " + who;
-            if (!TextUtils.isEmpty(quoted)) {
-                reply += ", " + shorten(quoted, 60);
-            }
-            out.add(LatParts.MSG_REPLY, reply);
-        }
+        // The quoted part of a reply is not part of this sentence: Telegram gives it its own
+        // stop, which names the person and jumps to the message. Saying it twice is worse than
+        // saying it once, so it is left to that stop.
         if (msg.isForwarded()) {
             out.add(LatParts.MSG_FORWARD, "forwarded");
         }

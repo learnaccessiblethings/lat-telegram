@@ -1,0 +1,997 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
+index b2a50db..b8e9137 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatAccessibilityActivity.java
+@@ -97,6 +97,12 @@ public class LatAccessibilityActivity extends Activity {
+         addParagraph("The same rules, for each message inside a chat.");
+         addPartRows("message", MSG_LABELS, LatParts.MSG_ORDER_DEFAULT);
+ 
++        addTitle("Emoji");
++        addParagraph("An emoji in a message is spoken by its name when it is one of the common ones "
++                + "built into this app. Any other emoji is left as the character it is.");
++        addSwitch("Speak emoji names in Hindi", LatSettings.emojiHindi(),
++                (v, checked) -> LatSettings.setEmojiLanguage(checked ? "hi" : "en"));
++
+         addTitle("Reading and speed");
+         addSwitch("Read a whole message in one swipe", LatSettings.oneSwipeMessage(),
+                 (v, checked) -> LatSettings.setOneSwipeMessage(checked));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java
+index b27c911..e34d0a8 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatActions.java
+@@ -50,6 +50,18 @@ public class LatActions {
+         if (cell == null) {
+             return false;
+         }
++        if (action == AccessibilityNodeInfo.ACTION_CLICK && action != ACTION_COPY_TEXT && action != ACTION_MESSAGE_OPTIONS) {
++            // A double tap with TalkBack is a plain tap to the app. On a text message that does
++            // nothing, so it opens the message menu instead of needing a long press. Messages
++            // that carry something to open - a photo, a file, a location - keep the tap they
++            // already had, and reach the menu through "Message actions".
++            MessageObject msg = lastMessage == null ? null : lastMessage.get();
++            if (msg == null || !msg.isMediaEmpty() || cell.getDelegate() == null) {
++                return false;
++            }
++            cell.getDelegate().didLongPress(cell, cell.getWidth() / 2f, cell.getHeight() / 2f);
++            return true;
++        }
+         if (action == ACTION_MESSAGE_OPTIONS) {
+             // Same path as a long press: opens the message menu, which is fully labelled.
+             if (cell.getDelegate() != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java
+index 19afdf4..3637157 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatChatRowText.java
+@@ -42,7 +42,7 @@ public class LatChatRowText {
+             if (out.length() > 0) {
+                 out.append(". ");
+             }
+-            out.append(stripTrailing(value));
++            out.append(stripTrailing(speakEmoji(key, value)));
+         }
+         if (out.length() > 0) {
+             out.append('.');
+@@ -78,6 +78,14 @@ public class LatChatRowText {
+         return false;
+     }
+ 
++    /** Emoji in a message body, or in the last message of a chat row, are spoken by name. */
++    private static CharSequence speakEmoji(String key, CharSequence value) {
++        if (LatParts.MSG_TEXT.equals(key) || LatParts.CHAT_MESSAGE.equals(key)) {
++            return LatEmoji.speak(value);
++        }
++        return value;
++    }
++
+     private static String stripTrailing(CharSequence value) {
+         String s = value.toString().trim();
+         while (s.endsWith(".") || s.endsWith(",")) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatEmoji.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatEmoji.java
+new file mode 100755
+index 0000000..59d2df7
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatEmoji.java
+@@ -0,0 +1,468 @@
++package org.telegram.ui.Accessibility;
++
++import android.text.TextUtils;
++
++/**
++ * Emoji spoken by name.
++ *
++ * A screen reader reads an emoji as a character or says nothing at all, which loses the
++ * meaning of a short message. This table names the emoji people actually use, in English and
++ * in Hindi, and leaves every other emoji exactly as it is, so nothing is invented.
++ */
++public class LatEmoji {
++
++    private static final int[] CODES = {
++            0x23F0, 0x2600, 0x2615, 0x261D, 0x2620, 0x26A0, 0x26C8, 0x2705,
++            0x2708, 0x270B, 0x270C, 0x270D, 0x270F, 0x2728, 0x2744, 0x274C,
++            0x2753, 0x2757, 0x2764, 0x2B50, 0x1F308, 0x1F319, 0x1F31F, 0x1F327,
++            0x1F339, 0x1F33B, 0x1F34C, 0x1F34E, 0x1F354, 0x1F355, 0x1F375, 0x1F381,
++            0x1F382, 0x1F389, 0x1F38A, 0x1F3A4, 0x1F3A7, 0x1F3AF, 0x1F3C3, 0x1F3C6,
++            0x1F446, 0x1F447, 0x1F448, 0x1F449, 0x1F44B, 0x1F44C, 0x1F44D, 0x1F44E,
++            0x1F44F, 0x1F450, 0x1F468, 0x1F469, 0x1F476, 0x1F47B, 0x1F47D, 0x1F480,
++            0x1F493, 0x1F494, 0x1F495, 0x1F496, 0x1F498, 0x1F499, 0x1F49A, 0x1F49B,
++            0x1F49C, 0x1F49D, 0x1F49E, 0x1F4A7, 0x1F4A9, 0x1F4AA, 0x1F4AF, 0x1F4B0,
++            0x1F4B3, 0x1F4BB, 0x1F4CC, 0x1F4CE, 0x1F4D6, 0x1F4DA, 0x1F4DD, 0x1F4E2,
++            0x1F4F1, 0x1F4F7, 0x1F50A, 0x1F514, 0x1F525, 0x1F550, 0x1F590, 0x1F596,
++            0x1F5A4, 0x1F600, 0x1F601, 0x1F602, 0x1F603, 0x1F604, 0x1F605, 0x1F606,
++            0x1F607, 0x1F609, 0x1F60A, 0x1F60B, 0x1F60C, 0x1F60D, 0x1F60E, 0x1F60F,
++            0x1F610, 0x1F611, 0x1F612, 0x1F613, 0x1F614, 0x1F615, 0x1F618, 0x1F61B,
++            0x1F61C, 0x1F61E, 0x1F61F, 0x1F620, 0x1F621, 0x1F622, 0x1F624, 0x1F625,
++            0x1F628, 0x1F62A, 0x1F62B, 0x1F62D, 0x1F62E, 0x1F62F, 0x1F630, 0x1F631,
++            0x1F634, 0x1F635, 0x1F636, 0x1F637, 0x1F63A, 0x1F641, 0x1F642, 0x1F643,
++            0x1F648, 0x1F649, 0x1F64A, 0x1F64B, 0x1F64C, 0x1F64F, 0x1F680, 0x1F697,
++            0x1F6B6, 0x1F90D, 0x1F910, 0x1F912, 0x1F914, 0x1F915, 0x1F916, 0x1F917,
++            0x1F918, 0x1F919, 0x1F91A, 0x1F91D, 0x1F91E, 0x1F91F, 0x1F920, 0x1F922,
++            0x1F923, 0x1F924, 0x1F929, 0x1F92A, 0x1F92B, 0x1F92C, 0x1F92D, 0x1F92E,
++            0x1F92F, 0x1F932, 0x1F970, 0x1F971, 0x1F973, 0x1F975, 0x1F976, 0x1F97A,
++            0x1F9E1, 0x1FAF6,
++    };
++
++    private static final String[] ENGLISH = {
++            "alarm clock",
++            "sun",
++            "coffee",
++            "index pointing up",
++            "skull and crossbones",
++            "warning",
++            "storm",
++            "check mark",
++            "airplane",
++            "raised hand",
++            "victory hand",
++            "writing hand",
++            "pencil",
++            "sparkles",
++            "snowflake",
++            "cross mark",
++            "question mark",
++            "exclamation mark",
++            "red heart",
++            "star",
++            "rainbow",
++            "crescent moon",
++            "glowing star",
++            "rain",
++            "rose",
++            "sunflower",
++            "banana",
++            "apple",
++            "burger",
++            "pizza",
++            "tea",
++            "wrapped gift",
++            "birthday cake",
++            "party popper",
++            "confetti",
++            "microphone",
++            "headphones",
++            "target",
++            "person running",
++            "trophy",
++            "pointing up",
++            "pointing down",
++            "pointing left",
++            "pointing right",
++            "waving hand",
++            "ok hand",
++            "thumbs up",
++            "thumbs down",
++            "clapping hands",
++            "open hands",
++            "man",
++            "woman",
++            "baby",
++            "ghost",
++            "alien",
++            "skull",
++            "beating heart",
++            "broken heart",
++            "two hearts",
++            "sparkling heart",
++            "heart with arrow",
++            "blue heart",
++            "green heart",
++            "yellow heart",
++            "purple heart",
++            "heart with ribbon",
++            "revolving hearts",
++            "water drop",
++            "pile of poo",
++            "flexed biceps",
++            "hundred points",
++            "money bag",
++            "credit card",
++            "laptop",
++            "pin",
++            "paperclip",
++            "open book",
++            "books",
++            "memo",
++            "loudspeaker",
++            "mobile phone",
++            "camera",
++            "speaker",
++            "bell",
++            "fire",
++            "clock",
++            "hand with fingers spread",
++            "vulcan salute",
++            "black heart",
++            "grinning face",
++            "beaming face",
++            "tears of joy",
++            "smiling face with big eyes",
++            "smiling face",
++            "sweating smile",
++            "laughing face",
++            "smiling face with halo",
++            "winking face",
++            "smiling face with smiling eyes",
++            "savoury face",
++            "relieved face",
++            "heart eyes",
++            "smiling face with sunglasses",
++            "smirking face",
++            "neutral face",
++            "expressionless face",
++            "unamused face",
++            "downcast face with sweat",
++            "pensive face",
++            "confused face",
++            "kissing face",
++            "tongue out",
++            "winking tongue",
++            "disappointed face",
++            "worried face",
++            "angry face",
++            "pouting face",
++            "crying face",
++            "face with steam from nose",
++            "sad but relieved face",
++            "fearful face",
++            "sleepy face",
++            "tired face",
++            "sobbing face",
++            "face with open mouth",
++            "hushed face",
++            "anxious face",
++            "screaming in fear",
++            "sleeping face",
++            "dizzy face",
++            "face without mouth",
++            "face with mask",
++            "smiling cat",
++            "frowning face",
++            "slight smile",
++            "upside down face",
++            "see no evil monkey",
++            "hear no evil monkey",
++            "speak no evil monkey",
++            "person raising hand",
++            "raising hands",
++            "folded hands",
++            "rocket",
++            "car",
++            "person walking",
++            "white heart",
++            "zipper mouth face",
++            "sick face",
++            "thinking face",
++            "hurt face",
++            "robot",
++            "hugging face",
++            "sign of the horns",
++            "call me hand",
++            "back of hand",
++            "handshake",
++            "crossed fingers",
++            "love you gesture",
++            "cowboy face",
++            "nauseated face",
++            "rolling on the floor laughing",
++            "drooling face",
++            "star struck",
++            "zany face",
++            "shushing face",
++            "swearing face",
++            "hand over mouth",
++            "vomiting face",
++            "exploding head",
++            "palms up together",
++            "smiling face with hearts",
++            "yawning face",
++            "partying face",
++            "hot face",
++            "cold face",
++            "pleading face",
++            "orange heart",
++            "heart hands",
++    };
++
++    private static final String[] HINDI = {
++            "\u0905\u0932\u093e\u0930\u094d\u092e \u0918\u0921\u093c\u0940",
++            "\u0938\u0942\u0930\u091c",
++            "\u0915\u0949\u092b\u093c\u0940",
++            "\u090a\u092a\u0930 \u0909\u0920\u0940 \u0909\u0901\u0917\u0932\u0940",
++            "\u0916\u094b\u092a\u0921\u093c\u0940 \u0914\u0930 \u0939\u0921\u094d\u0921\u093f\u092f\u093e\u0901",
++            "\u091a\u0947\u0924\u093e\u0935\u0928\u0940",
++            "\u0924\u0942\u092b\u093c\u093e\u0928",
++            "\u0938\u0939\u0940 \u0915\u093e \u0928\u093f\u0936\u093e\u0928",
++            "\u0939\u0935\u093e\u0908 \u091c\u0939\u093e\u091c\u093c",
++            "\u0909\u0920\u093e \u0939\u0941\u0906 \u0939\u093e\u0925",
++            "\u091c\u0940\u0924 \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u0932\u093f\u0916\u0924\u093e \u0939\u0941\u0906 \u0939\u093e\u0925",
++            "\u092a\u0947\u0902\u0938\u093f\u0932",
++            "\u091a\u092e\u0915",
++            "\u092c\u0930\u094d\u092b\u093c",
++            "\u0917\u0932\u0924 \u0915\u093e \u0928\u093f\u0936\u093e\u0928",
++            "\u092a\u094d\u0930\u0936\u094d\u0928 \u091a\u093f\u0939\u094d\u0928",
++            "\u0935\u093f\u0938\u094d\u092e\u092f\u093e\u0926\u093f\u092c\u094b\u0927\u0915 \u091a\u093f\u0939\u094d\u0928",
++            "\u0932\u093e\u0932 \u0926\u093f\u0932",
++            "\u0924\u093e\u0930\u093e",
++            "\u0907\u0902\u0926\u094d\u0930\u0927\u0928\u0941\u0937",
++            "\u091a\u093e\u0901\u0926",
++            "\u091a\u092e\u0915\u0924\u093e \u0924\u093e\u0930\u093e",
++            "\u092c\u093e\u0930\u093f\u0936",
++            "\u0917\u0941\u0932\u093e\u092c",
++            "\u0938\u0942\u0930\u091c\u092e\u0941\u0916\u0940",
++            "\u0915\u0947\u0932\u093e",
++            "\u0938\u0947\u092c",
++            "\u092c\u0930\u094d\u0917\u0930",
++            "\u092a\u093f\u091c\u093c\u094d\u091c\u093c\u093e",
++            "\u091a\u093e\u092f",
++            "\u0924\u094b\u0939\u092b\u093e",
++            "\u091c\u0928\u094d\u092e\u0926\u093f\u0928 \u0915\u093e \u0915\u0947\u0915",
++            "\u091c\u0936\u094d\u0928 \u0915\u0940 \u092a\u0949\u092a\u0930",
++            "\u0930\u0902\u0917\u0940\u0928 \u0915\u093e\u0917\u091c\u093c",
++            "\u092e\u093e\u0907\u0915",
++            "\u0939\u0947\u0921\u092b\u093c\u094b\u0928",
++            "\u0928\u093f\u0936\u093e\u0928\u093e",
++            "\u0926\u094c\u0921\u093c\u0924\u093e \u0939\u0941\u0906 \u0935\u094d\u092f\u0915\u094d\u0924\u093f",
++            "\u091f\u094d\u0930\u0949\u092b\u093c\u0940",
++            "\u090a\u092a\u0930 \u0907\u0936\u093e\u0930\u093e",
++            "\u0928\u0940\u091a\u0947 \u0907\u0936\u093e\u0930\u093e",
++            "\u092c\u093e\u0908\u0902 \u0913\u0930 \u0907\u0936\u093e\u0930\u093e",
++            "\u0926\u093e\u0908\u0902 \u0913\u0930 \u0907\u0936\u093e\u0930\u093e",
++            "\u0939\u093f\u0932\u0924\u093e \u0939\u0941\u0906 \u0939\u093e\u0925",
++            "\u0920\u0940\u0915 \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u0905\u0902\u0917\u0942\u0920\u093e \u090a\u092a\u0930",
++            "\u0905\u0902\u0917\u0942\u0920\u093e \u0928\u0940\u091a\u0947",
++            "\u0924\u093e\u0932\u0940",
++            "\u0916\u0941\u0932\u0947 \u0939\u093e\u0925",
++            "\u0906\u0926\u092e\u0940",
++            "\u0914\u0930\u0924",
++            "\u092c\u091a\u094d\u091a\u093e",
++            "\u092d\u0942\u0924",
++            "\u092a\u0930\u0917\u094d\u0930\u0939\u0940",
++            "\u0916\u094b\u092a\u0921\u093c\u0940",
++            "\u0927\u0921\u093c\u0915\u0924\u093e \u0926\u093f\u0932",
++            "\u091f\u0942\u091f\u093e \u0926\u093f\u0932",
++            "\u0926\u094b \u0926\u093f\u0932",
++            "\u091a\u092e\u0915\u0924\u093e \u0926\u093f\u0932",
++            "\u0924\u0940\u0930 \u0935\u093e\u0932\u093e \u0926\u093f\u0932",
++            "\u0928\u0940\u0932\u093e \u0926\u093f\u0932",
++            "\u0939\u0930\u093e \u0926\u093f\u0932",
++            "\u092a\u0940\u0932\u093e \u0926\u093f\u0932",
++            "\u092c\u0948\u0902\u0917\u0928\u0940 \u0926\u093f\u0932",
++            "\u092b\u0940\u0924\u0947 \u0935\u093e\u0932\u093e \u0926\u093f\u0932",
++            "\u0918\u0942\u092e\u0924\u0947 \u0926\u093f\u0932",
++            "\u092a\u093e\u0928\u0940 \u0915\u0940 \u092c\u0942\u0901\u0926",
++            "\u092a\u0942\u092a",
++            "\u092e\u091c\u093c\u092c\u0942\u0924 \u092c\u093e\u0901\u0939",
++            "\u0938\u094c \u092e\u0947\u0902 \u0938\u094c",
++            "\u092a\u0948\u0938\u094b\u0902 \u0915\u0940 \u0925\u0948\u0932\u0940",
++            "\u0915\u093e\u0930\u094d\u0921",
++            "\u0932\u0948\u092a\u091f\u0949\u092a",
++            "\u092a\u093f\u0928",
++            "\u0915\u094d\u0932\u093f\u092a",
++            "\u0916\u0941\u0932\u0940 \u0915\u093f\u0924\u093e\u092c",
++            "\u0915\u093f\u0924\u093e\u092c\u0947\u0902",
++            "\u0928\u094b\u091f",
++            "\u0932\u093e\u0909\u0921\u0938\u094d\u092a\u0940\u0915\u0930",
++            "\u092e\u094b\u092c\u093e\u0907\u0932",
++            "\u0915\u0948\u092e\u0930\u093e",
++            "\u0938\u094d\u092a\u0940\u0915\u0930",
++            "\u0918\u0902\u091f\u0940",
++            "\u0906\u0917",
++            "\u0918\u0921\u093c\u0940",
++            "\u092b\u0948\u0932\u0940 \u0909\u0901\u0917\u0932\u093f\u092f\u094b\u0902 \u0935\u093e\u0932\u093e \u0939\u093e\u0925",
++            "\u0938\u094d\u092a\u0949\u0915 \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u0915\u093e\u0932\u093e \u0926\u093f\u0932",
++            "\u0939\u0901\u0938\u092e\u0941\u0916 \u091a\u0947\u0939\u0930\u093e",
++            "\u0926\u093e\u0901\u0924 \u0926\u093f\u0916\u093e\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0916\u0941\u0936\u0940 \u0915\u0947 \u0906\u0901\u0938\u0942",
++            "\u0916\u0941\u0932\u0940 \u0906\u0901\u0916\u094b\u0902 \u0935\u093e\u0932\u093e \u092e\u0941\u0938\u094d\u0915\u0941\u0930\u093e\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092e\u0941\u0938\u094d\u0915\u0941\u0930\u093e\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092a\u0938\u0940\u0928\u0947 \u0935\u093e\u0932\u0940 \u092e\u0941\u0938\u094d\u0915\u093e\u0928",
++            "\u0939\u0901\u0938\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0928\u0947\u0915 \u091a\u0947\u0939\u0930\u093e",
++            "\u0906\u0901\u0916 \u092e\u093e\u0930\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092e\u0941\u0938\u094d\u0915\u0941\u0930\u093e\u0924\u0940 \u0906\u0901\u0916\u094b\u0902 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0938\u094d\u0935\u093e\u0926\u093f\u0937\u094d\u091f \u091a\u0947\u0939\u0930\u093e",
++            "\u0930\u093e\u0939\u0924 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0926\u093f\u0932 \u0935\u093e\u0932\u0940 \u0906\u0901\u0916\u0947\u0902",
++            "\u0927\u0942\u092a \u0915\u0947 \u091a\u0936\u094d\u092e\u0947 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092c\u0928\u093e\u0935\u091f\u0940 \u092e\u0941\u0938\u094d\u0915\u093e\u0928",
++            "\u092d\u093e\u0935\u0939\u0940\u0928 \u091a\u0947\u0939\u0930\u093e",
++            "\u092c\u093f\u0928\u093e \u092d\u093e\u0935 \u0915\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0928\u093e\u0916\u0941\u0936 \u091a\u0947\u0939\u0930\u093e",
++            "\u092a\u0938\u0940\u0928\u0947 \u0935\u093e\u0932\u093e \u0909\u0926\u093e\u0938 \u091a\u0947\u0939\u0930\u093e",
++            "\u0909\u0926\u093e\u0938 \u091a\u0947\u0939\u0930\u093e",
++            "\u0909\u0932\u091d\u0928 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091a\u0941\u0902\u092c\u0928 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091c\u0940\u092d \u092c\u093e\u0939\u0930",
++            "\u0906\u0901\u0916 \u092e\u093e\u0930\u0924\u0940 \u091c\u0940\u092d",
++            "\u0928\u093f\u0930\u093e\u0936 \u091a\u0947\u0939\u0930\u093e",
++            "\u091a\u093f\u0902\u0924\u093f\u0924 \u091a\u0947\u0939\u0930\u093e",
++            "\u0917\u0941\u0938\u094d\u0938\u093e",
++            "\u0932\u093e\u0932 \u0917\u0941\u0938\u094d\u0938\u093e",
++            "\u0930\u094b\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0928\u093e\u0915 \u0938\u0947 \u092d\u093e\u092a",
++            "\u0909\u0926\u093e\u0938 \u092e\u0917\u0930 \u0930\u093e\u0939\u0924 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0921\u0930\u093e \u0939\u0941\u0906 \u091a\u0947\u0939\u0930\u093e",
++            "\u0928\u0940\u0902\u0926 \u092d\u0930\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0925\u0915\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091c\u093c\u094b\u0930 \u0938\u0947 \u0930\u094b\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0916\u0941\u0932\u0947 \u092e\u0941\u0901\u0939 \u0915\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091a\u0941\u092a\u094d\u092a\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0918\u092c\u0930\u093e\u092f\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0921\u0930 \u0938\u0947 \u091a\u0940\u0916\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0938\u094b\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091a\u0915\u0930\u093e\u092f\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092c\u093f\u0928\u093e \u092e\u0941\u0901\u0939 \u0915\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092e\u093e\u0938\u094d\u0915 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092e\u0941\u0938\u094d\u0915\u0941\u0930\u093e\u0924\u0940 \u092c\u093f\u0932\u094d\u0932\u0940",
++            "\u092e\u0941\u0901\u0939 \u092c\u0928\u093e\u092f\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0939\u0932\u094d\u0915\u0940 \u092e\u0941\u0938\u094d\u0915\u093e\u0928",
++            "\u0909\u0932\u094d\u091f\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092c\u0941\u0930\u093e \u0928 \u0926\u0947\u0916\u0928\u0947 \u0935\u093e\u0932\u093e \u092c\u0902\u0926\u0930",
++            "\u092c\u0941\u0930\u093e \u0928 \u0938\u0941\u0928\u0928\u0947 \u0935\u093e\u0932\u093e \u092c\u0902\u0926\u0930",
++            "\u092c\u0941\u0930\u093e \u0928 \u092c\u094b\u0932\u0928\u0947 \u0935\u093e\u0932\u093e \u092c\u0902\u0926\u0930",
++            "\u0939\u093e\u0925 \u0909\u0920\u093e\u0924\u093e \u0935\u094d\u092f\u0915\u094d\u0924\u093f",
++            "\u0926\u094b\u0928\u094b\u0902 \u0939\u093e\u0925 \u090a\u092a\u0930",
++            "\u091c\u0941\u0921\u093c\u0947 \u0939\u0941\u090f \u0939\u093e\u0925",
++            "\u0930\u0949\u0915\u0947\u091f",
++            "\u0917\u093e\u0921\u093c\u0940",
++            "\u091a\u0932\u0924\u093e \u0939\u0941\u0906 \u0935\u094d\u092f\u0915\u094d\u0924\u093f",
++            "\u0938\u092b\u0947\u0926 \u0926\u093f\u0932",
++            "\u091c\u093c\u093f\u092a \u0935\u093e\u0932\u093e \u092e\u0941\u0901\u0939",
++            "\u092c\u0940\u092e\u093e\u0930 \u091a\u0947\u0939\u0930\u093e",
++            "\u0938\u094b\u091a\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091a\u094b\u091f \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0930\u094b\u092c\u094b\u091f",
++            "\u0917\u0932\u0947 \u0932\u0917\u093e\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0938\u0940\u0902\u0917 \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u092b\u094b\u0928 \u0915\u0930\u094b \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u0939\u093e\u0925 \u0915\u093e \u092a\u093f\u091b\u0932\u093e \u092d\u093e\u0917",
++            "\u0939\u093e\u0925 \u092e\u093f\u0932\u093e\u0928\u093e",
++            "\u0909\u092e\u094d\u092e\u0940\u0926 \u0915\u0940 \u0909\u0901\u0917\u0932\u093f\u092f\u093e\u0901",
++            "\u092a\u094d\u092f\u093e\u0930 \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u0915\u093e\u0909\u092c\u0949\u092f \u091a\u0947\u0939\u0930\u093e",
++            "\u0909\u0932\u094d\u091f\u0940 \u091c\u0948\u0938\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0939\u0901\u0938\u0924\u0947 \u0939\u0901\u0938\u0924\u0947 \u0932\u094b\u091f\u092a\u094b\u091f",
++            "\u0932\u093e\u0930 \u091f\u092a\u0915\u093e\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0938\u093f\u0924\u093e\u0930\u094b\u0902 \u0935\u093e\u0932\u0940 \u0906\u0901\u0916\u0947\u0902",
++            "\u092a\u093e\u0917\u0932 \u091a\u0947\u0939\u0930\u093e",
++            "\u091a\u0941\u092a \u0930\u0939\u0928\u0947 \u0915\u093e \u0907\u0936\u093e\u0930\u093e",
++            "\u0917\u093e\u0932\u0940 \u0926\u0947\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092e\u0941\u0901\u0939 \u092a\u0930 \u0939\u093e\u0925",
++            "\u0909\u0932\u094d\u091f\u0940 \u0915\u0930\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u092b\u091f\u0924\u093e \u0926\u093f\u092e\u093e\u0917",
++            "\u0926\u094b\u0928\u094b\u0902 \u0939\u0925\u0947\u0932\u093f\u092f\u093e\u0901",
++            "\u0926\u093f\u0932\u094b\u0902 \u0935\u093e\u0932\u0940 \u092e\u0941\u0938\u094d\u0915\u093e\u0928",
++            "\u091c\u092e\u094d\u0939\u093e\u0908 \u0932\u0947\u0924\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u091c\u0936\u094d\u0928 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0917\u0930\u094d\u092e\u0940 \u0938\u0947 \u092c\u0947\u0939\u093e\u0932 \u091a\u0947\u0939\u0930\u093e",
++            "\u0920\u0902\u0921 \u0938\u0947 \u091c\u092e\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0917\u0941\u091c\u093c\u093e\u0930\u093f\u0936 \u0935\u093e\u0932\u093e \u091a\u0947\u0939\u0930\u093e",
++            "\u0928\u093e\u0930\u0902\u0917\u0940 \u0926\u093f\u0932",
++            "\u0926\u093f\u0932 \u092c\u0928\u093e\u0924\u0947 \u0939\u093e\u0925",
++    };
++
++    /** The emoji name for one codepoint, or null when the table does not know it. */
++    private static String name(int codepoint, boolean hindi) {
++        int low = 0, high = CODES.length - 1;
++        while (low <= high) {
++            int mid = (low + high) >>> 1;
++            if (CODES[mid] == codepoint) {
++                return hindi ? HINDI[mid] : ENGLISH[mid];
++            } else if (CODES[mid] < codepoint) {
++                low = mid + 1;
++            } else {
++                high = mid - 1;
++            }
++        }
++        return null;
++    }
++
++    /**
++     * The same text with every emoji the table knows replaced by its name.
++     *
++     * Emoji joined with a zero width joiner, or carrying a skin tone, are left alone: naming
++     * half of a family would be worse than reading the characters.
++     */
++    public static CharSequence speak(CharSequence value) {
++        if (TextUtils.isEmpty(value) || !LatSettings.enabled()) {
++            return value;
++        }
++        final boolean hindi = LatSettings.emojiHindi();
++        StringBuilder out = null;
++        int i = 0;
++        while (i < value.length()) {
++            int codepoint = Character.codePointAt(value, i);
++            int count = Character.charCount(codepoint);
++            final boolean joined = (i > 0 && value.charAt(i - 1) == '\u200D')
++                    || (i + count < value.length() && value.charAt(i + count) == '\u200D')
++                    || (codepoint >= 0x1F3FB && codepoint <= 0x1F3FF);
++            String spoken = joined ? null : name(codepoint, hindi);
++            if (spoken == null) {
++                if (out != null) {
++                    out.appendCodePoint(codepoint);
++                }
++                i += count;
++                continue;
++            }
++            if (out == null) {
++                out = new StringBuilder(value.length() + 32);
++                out.append(value, 0, i);
++            }
++            if (out.length() > 0 && !Character.isWhitespace(out.charAt(out.length() - 1))) {
++                out.append(' ');
++            }
++            out.append(spoken);
++            out.append(' ');
++            i += count;
++            if (i < value.length() && value.charAt(i) == '\uFE0F') {
++                i++;
++            }
++        }
++        if (out == null) {
++            return value;
++        }
++        String result = out.toString();
++        while (result.indexOf("  ") >= 0) {
++            result = result.replace("  ", " ");
++        }
++        return result.trim();
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatKeyboard.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatKeyboard.java
+new file mode 100755
+index 0000000..4ce55be
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatKeyboard.java
+@@ -0,0 +1,26 @@
++package org.telegram.ui.Accessibility;
++
++import android.os.SystemClock;
++
++/**
++ * The keyboard opens when the person asks for it.
++ *
++ * Telegram opens the message box whenever a chat is opened, a reply is started or the attach
++ * panel closes, which for a screen reader user means the keyboard appears and takes the focus
++ * away from what they were reading. The box itself still opens the keyboard on a touch: that
++ * touch is the person asking.
++ */
++public class LatKeyboard {
++
++    private static long allowUntil;
++
++    /** The message box was touched, so the keyboard is wanted for the next two seconds. */
++    public static void userAsked() {
++        allowUntil = SystemClock.uptimeMillis() + 2000;
++    }
++
++    /** True when the layer is on and nobody has asked for the keyboard just now. */
++    public static boolean block() {
++        return LatSettings.enabled() && SystemClock.uptimeMillis() > allowUntil;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java
+index da42ffe..eb258b7 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatMessageText.java
+@@ -36,15 +36,9 @@ public class LatMessageText {
+         }
+         out.add(LatParts.MSG_TEXT, text);
+ 
+-        if (msg.replyMessageObject != null) {
+-            String who = senderName(msg.replyMessageObject, account);
+-            CharSequence quoted = msg.replyMessageObject.messageText;
+-            String reply = TextUtils.isEmpty(who) ? "reply" : "reply to " + who;
+-            if (!TextUtils.isEmpty(quoted)) {
+-                reply += ", " + shorten(quoted, 60);
+-            }
+-            out.add(LatParts.MSG_REPLY, reply);
+-        }
++        // The quoted part of a reply is not part of this sentence: Telegram gives it its own
++        // stop, which names the person and jumps to the message. Saying it twice is worse than
++        // saying it once, so it is left to that stop.
+         if (msg.isForwarded()) {
+             out.add(LatParts.MSG_FORWARD, "forwarded");
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java
+index 8d50b33..aa58ce3 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatSettings.java
+@@ -113,4 +113,18 @@ public class LatSettings {
+     public static void setAutoPlayNextVoice(boolean v) {
+         p().edit().putBoolean("autoplay_voice", v).apply();
+     }
++
++    /* ---------- emoji ---------- */
++
++    public static String emojiLanguage() {
++        return p().getString("emoji_lang", "en");
++    }
++
++    public static void setEmojiLanguage(String v) {
++        p().edit().putString("emoji_lang", v).apply();
++    }
++
++    public static boolean emojiHindi() {
++        return "hi".equals(emojiLanguage());
++    }
+ }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatVoice.java b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatVoice.java
+new file mode 100755
+index 0000000..de9b1c7
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Accessibility/LatVoice.java
+@@ -0,0 +1,60 @@
++package org.telegram.ui.Accessibility;
++
++import android.os.SystemClock;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.MediaController;
++
++/**
++ * A voice note that can be made by ear: a tone when recording starts, and the length so far
++ * when it is paused.
++ *
++ * Without this the only sign that recording began is a screen change, and a pause is silent, so
++ * a person cannot tell a paused note from a running one.
++ */
++public class LatVoice {
++
++    private static long startAt;
++    private static long recordedMs;
++    private static boolean lastPaused;
++
++    /** Recording just started. */
++    public static void started() {
++        startAt = SystemClock.uptimeMillis();
++        recordedMs = 0;
++        lastPaused = false;
++    }
++
++    /**
++     * Called after every pause or resume. Telegram reaches this from several places, so the
++     * announcement is made only when the state really changed.
++     */
++    public static void toggled() {
++        if (!LatSettings.enabled()) {
++            return;
++        }
++        boolean paused;
++        try {
++            paused = MediaController.getInstance().isRecordingPaused();
++        } catch (Throwable ignore) {
++            return;
++        }
++        if (paused == lastPaused) {
++            return;
++        }
++        long now = SystemClock.uptimeMillis();
++        if (paused) {
++            recordedMs += now - startAt;
++        } else {
++            startAt = now;
++        }
++        lastPaused = paused;
++        if (!paused) {
++            AndroidUtilities.makeAccessibilityAnnouncement("Recording");
++            return;
++        }
++        int seconds = (int) (recordedMs / 1000L);
++        String length = seconds == 1 ? "1 second" : seconds + " seconds";
++        AndroidUtilities.makeAccessibilityAnnouncement("Paused, " + length + " recorded");
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageAccessibilityNodeProvider.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageAccessibilityNodeProvider.java
+index 6130d33..125f92d 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageAccessibilityNodeProvider.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageAccessibilityNodeProvider.java
+@@ -128,7 +128,20 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
+             final boolean unread = cell.currentMessageObject != null && cell.currentMessageObject.isOut() && !cell.currentMessageObject.scheduled && cell.currentMessageObject.isUnread();
+             final boolean contentUnread = cell.currentMessageObject != null && cell.currentMessageObject.isContentUnread();
+             final long fileSize = cell.currentMessageObject != null ? cell.currentMessageObject.loadedFileSize : 0;
+-            if (cell.accessibilityText == null || cell.accessibilityTextUnread != unread || cell.accessibilityTextContentUnread != contentUnread || cell.accessibilityTextFileSize != fileSize) {
++            // Telegram builds its own sentence below and overwrites anything the cell set. When
++            // the accessibility layer is on, our sentence is the one that survives, so the
++            // message order and the message parts the person chose actually apply.
++            boolean latSentence = false;
++            if (org.telegram.ui.Accessibility.LatSettings.enabled() && cell.currentMessageObject != null) {
++                CharSequence latDescription = org.telegram.ui.Accessibility.LatMessageText.describe(cell.currentMessageObject, cell.currentAccount);
++                if (!TextUtils.isEmpty(latDescription)) {
++                    // Plain, with no spans: every link gets its own stop from this provider, and
++                    // a span here would make TalkBack add a second one.
++                    cell.accessibilityText = new SpannableStringBuilder(latDescription);
++                    latSentence = true;
++                }
++            }
++            if (!latSentence && (cell.accessibilityText == null || cell.accessibilityTextUnread != unread || cell.accessibilityTextContentUnread != contentUnread || cell.accessibilityTextFileSize != fileSize)) {
+                 SpannableStringBuilder sb = new SpannableStringBuilder();
+                 if (cell.isChat && cell.currentUser != null && !cell.currentMessageObject.isOut()) {
+                     sb.append(UserObject.getUserName(cell.currentUser));
+@@ -441,6 +454,12 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
+                 if (cell.isChat && cell.currentUser != null && !cell.currentMessageObject.isOut()) {
+                     info.addChild(cell, PROFILE);
+                 }
++            }
++            // Link stops on every Android version. On 7 and later Telegram left links to
++            // TalkBack's own reading of the text; with our plain sentence there are no spans to
++            // read, so the stops have to come from here. With the layer off, the old behaviour
++            // stays exactly as it was.
++            if (org.telegram.ui.Accessibility.LatSettings.enabled() || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                 if (cell.currentMessageObject.messageText instanceof Spannable) {
+                     Spannable buffer = (Spannable) cell.currentMessageObject.messageText;
+                     CharacterStyle[] links = buffer.getSpans(0, buffer.length(), ClickableSpan.class);
+@@ -591,7 +610,7 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
+                 }
+                 int[] linkPos = cell.getRealSpanStartAndEnd(buffer, link);
+                 String content = buffer.subSequence(linkPos[0], linkPos[1]).toString();
+-                info.setText(content);
++                info.setText(latLinkLabel(buffer, link, content));
+                 for (MessageObject.TextLayoutBlock block : cell.captionLayout.textLayoutBlocks) {
+                     int length = block.textLayout.getText().length();
+                     if (block.charactersOffset <= linkPos[0] && block.charactersOffset + length >= linkPos[1]) {
+@@ -627,7 +646,7 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
+                 }
+                 int[] linkPos = cell.getRealSpanStartAndEnd(buffer, link);
+                 String content = buffer.subSequence(linkPos[0], linkPos[1]).toString();
+-                info.setText(content);
++                info.setText(latLinkLabel(buffer, link, content));
+                 for (MessageObject.TextLayoutBlock block : cell.currentMessageObject.textLayoutBlocks) {
+                     int length = block.textLayout.getText().length();
+                     if (block.charactersOffset <= linkPos[0] && block.charactersOffset + length >= linkPos[1]) {
+@@ -1016,6 +1035,34 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
+         return true;
+     }
+ 
++    /**
++     * What a link stop says: which link it is, out of how many, and the address itself.
++     *
++     * The address is the point - the visible words are often "click here" or a short form, and
++     * a person deciding whether to open a link needs to know where it goes. This is the decision
++     * in docs/links-and-numbers.md: naming the address matters more than brevity.
++     */
++    private CharSequence latLinkLabel(Spannable buffer, ClickableSpan link, String visible) {
++        if (!org.telegram.ui.Accessibility.LatSettings.enabled()) {
++            return visible;
++        }
++        ClickableSpan[] all = buffer.getSpans(0, buffer.length(), ClickableSpan.class);
++        int index = 0;
++        for (int a = 0; a < all.length; a++) {
++            if (all[a] == link) {
++                index = a;
++                break;
++            }
++        }
++        String address = link instanceof android.text.style.URLSpan
++                ? ((android.text.style.URLSpan) link).getURL()
++                : visible;
++        if (TextUtils.isEmpty(address)) {
++            address = visible;
++        }
++        return "Open link " + (index + 1) + " of " + all.length + ", " + address;
++    }
++
+     private ClickableSpan getLinkById(int id, boolean caption) {
+         if (id == PROFILE) {
+             return null;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+index 8cb5ba6..1334bda 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+@@ -5696,16 +5696,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
+                     messageString.append(captionMessage.caption);
+                 }
+             }
+-            int len = messageLayout == null ? -1 : messageLayout.getText().length();
+-            if (len > 0) {
+-                int index = messageString.length(), b;
+-                if ((b = messageString.indexOf("\n", len)) < index && b >= 0) index = b;
+-                if ((b = messageString.indexOf("\t", len)) < index && b >= 0) index = b;
+-                if ((b = messageString.indexOf(" ", len)) < index && b >= 0) index = b;
+-                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MESSAGE, messageString.substring(0, index));
+-            } else {
+-                row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MESSAGE, messageString.toString());
+-            }
++            // The whole last message, not just the part that fits on one drawn line: a screen
++            // reader has no "the rest is cut off" to look at.
++            row.add(org.telegram.ui.Accessibility.LatParts.CHAT_MESSAGE, messageString.toString());
+         }
+         CharSequence description = row.build();
+         event.setContentDescription(description);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+index b0057d6..02bd4f5 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -1184,6 +1184,8 @@ public class ChatActivityEnterView extends FrameLayout implements
+                 startedDraggingX = -1;
+                 TL_stories.StoryItem storyItem = delegate != null ? delegate.getReplyToStory() : null;
+                 MediaController.getInstance().startRecording(currentAccount, dialog_id, replyingMessageObject, getThreadMessage(), storyItem, recordingGuid, true, parentFragment != null ? parentFragment.getMessageChatSendParams() : null, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
++                org.telegram.ui.Accessibility.LatCues.recordStart();
++                org.telegram.ui.Accessibility.LatVoice.started();
+                 recordingAudioVideo = true;
+                 updateRecordInterface(RECORD_STATE_ENTER, true);
+                 if (recordTimerView != null) {
+@@ -2786,6 +2788,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+                                 calledRecordRunnable = true;
+                             }
+                             MediaController.getInstance().toggleRecordingPause(voiceOnce);
++                            org.telegram.ui.Accessibility.LatVoice.toggled();
+                             delegate.needStartRecordAudio(0);
+                             if (slideText != null) {
+                                 slideText.setEnabled(false);
+@@ -4425,6 +4428,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+                                             calledRecordRunnable = true;
+                                         }
+                                         MediaController.getInstance().toggleRecordingPause(voiceOnce);
++                                        org.telegram.ui.Accessibility.LatVoice.toggled();
+                                         delegate.needStartRecordAudio(0);
+                                         if (slideText != null) {
+                                             slideText.setEnabled(false);
+@@ -4569,6 +4573,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+                                         calledRecordRunnable = true;
+                                     }
+                                     MediaController.getInstance().toggleRecordingPause(voiceOnce);
++                                    org.telegram.ui.Accessibility.LatVoice.toggled();
+                                     delegate.needStartRecordAudio(0);
+                                     if (slideText != null) {
+                                         slideText.setEnabled(false);
+@@ -8391,6 +8396,13 @@ public class ChatActivityEnterView extends FrameLayout implements
+                 }
+             }
+         };
++        // A labelled send button, and a message box that opens the keyboard when it is touched
++        // rather than when Telegram decides to.
++        sendButton.setContentDescription("Send message");
++        messageEditText.setOnTouchListener((v, event) -> {
++            org.telegram.ui.Accessibility.LatKeyboard.userAsked();
++            return false;
++        });
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+             messageEditText.setFallbackLineSpacing(false);
+         }
+@@ -9989,6 +10001,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+                     if (!recordingAudioVideo || MediaController.getInstance().isRecordingPaused()) return;
+                     if (recordCircle != null && recordCircle.isSendButtonVisible()) calledRecordRunnable = true;
+                     MediaController.getInstance().toggleRecordingPause(voiceOnce);
++                    org.telegram.ui.Accessibility.LatVoice.toggled();
+                     delegate.needStartRecordAudio(0);
+                     if (slideText != null) slideText.setEnabled(false);
+                 }
+@@ -11244,6 +11257,15 @@ public class ChatActivityEnterView extends FrameLayout implements
+         if (messageEditText == null) {
+             return;
+         }
++        if (org.telegram.ui.Accessibility.LatSettings.enabled() && replyingMessageObject != null) {
++            // Say who the reply goes to, in the box itself, where the hint is read. The normal
++            // hint comes back on its own when the reply is closed.
++            String who = org.telegram.ui.Accessibility.LatMessageText.senderName(replyingMessageObject, currentAccount);
++            if (!TextUtils.isEmpty(who)) {
++                messageEditText.setHintText("Replying to " + who, animated);
++                return;
++            }
++        }
+         if (overrideHint != null) {
+             messageEditText.setHintText(overrideHint, animated);
+             messageEditText.setHintText2(overrideHint2, animated);
+@@ -11934,6 +11956,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+                         calledRecordRunnable = true;
+                     }
+                     MediaController.getInstance().toggleRecordingPause(voiceOnce);
++                    org.telegram.ui.Accessibility.LatVoice.toggled();
+                     delegate.needStartRecordAudio(0);
+                     if (slideText != null) {
+                         slideText.setEnabled(false);
+@@ -17890,6 +17913,9 @@ public class ChatActivityEnterView extends FrameLayout implements
+     }
+ 
+     public void openKeyboardInternal() {
++        if (org.telegram.ui.Accessibility.LatKeyboard.block()) {
++            return;
++        }
+         if (hasBotWebView() && botCommandsMenuIsShowing() || BaseFragment.hasSheets(parentFragment)) {
+             return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+index b9ac0b5..8531ded 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+@@ -3172,6 +3172,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+         }
+         searchItem.setVisibility(View.GONE);
+ 
++        if (org.telegram.ui.Accessibility.LatSettings.enabled() && !isArchive() && folderId == 0 && communityId == 0) {
++            // Folders used to be a strip of tabs across the top, which is a row of unlabelled
++            // targets to sweep through. One button that opens the list as a dialog is one stop.
++            foldersItem = menu.addItem(60, R.drawable.msg_folders);
++            foldersItem.setContentDescription("Folders");
++            foldersItem.setOnClickListener(v -> showFoldersDialog());
++        }
++
+         if (!onlySelect && searchString == null && folderId == 0 && communityId == 0) {
+             doneItem = new ActionBarMenuItem(context, null, getThemedColor(Theme.key_actionBarDefaultSelector), getThemedColor(Theme.key_actionBarDefaultIcon), true);
+             doneItem.setText(LocaleController.getString(R.string.Done).toUpperCase());
+@@ -6808,7 +6816,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+                 if (filterTabsView.getVisibility() != View.VISIBLE) {
+                     animatedUpdateItems = false;
+                 }
+-                canShowFilterTabsView = true;
++                canShowFilterTabsView = !org.telegram.ui.Accessibility.LatSettings.enabled();
+                 boolean updateCurrentTab = filterTabsView.isEmpty();
+                 updateFilterTabsVisibility(animated);
+                 int id = filterTabsView.getCurrentTabId();
+@@ -7722,6 +7730,34 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+         return onlySelect || /*searchViewPager != null && !searchViewPager.dialogsSearchAdapter.hasRecentSearch() ||*/ dialogsCount <= 10 && !hasStories;
+     }
+ 
++    private ActionBarMenuItem foldersItem;
++
++    /** The folder list as a dialog: one labelled stop per folder, and Cancel. */
++    private void showFoldersDialog() {
++        if (getParentActivity() == null) {
++            return;
++        }
++        final ArrayList<MessagesController.DialogFilter> filters = getMessagesController().getDialogFilters();
++        if (filters.isEmpty()) {
++            return;
++        }
++        CharSequence[] names = new CharSequence[filters.size()];
++        for (int a = 0; a < filters.size(); a++) {
++            MessagesController.DialogFilter filter = filters.get(a);
++            names[a] = filter.isDefault() ? "All chats" : filter.name;
++        }
++        new android.app.AlertDialog.Builder(getParentActivity())
++                .setTitle("Folders")
++                .setItems(names, (dialog, which) -> {
++                    MessagesController.DialogFilter filter = filters.get(which);
++                    Bundle args = new Bundle();
++                    args.putInt("folderId", filter.isDefault() ? 0 : filter.localId);
++                    presentFragment(new DialogsActivity(args));
++                })
++                .setNegativeButton("Cancel", null)
++                .show();
++    }
++
+     private void updateFilterTabsVisibility(boolean animated) {
+         if (fragmentView == null) {
+             return;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stories/DialogStoriesCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Stories/DialogStoriesCell.java
+index b777a44..fb63b4d 100755
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stories/DialogStoriesCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stories/DialogStoriesCell.java
+@@ -182,6 +182,19 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
+     private StoriesUtilities.EnsureStoryFileLoadedObject globalCancelable;
+     private float menuItemsOffset;
+ 
++    /**
++     * The stories row is a strip of faces that TalkBack walks through one avatar at a time before
++     * the chat list. With the layer on it is not shown at all; the stories are still in each
++     * profile, and nothing else changes.
++     */
++    @Override
++    public void setVisibility(int visibility) {
++        if (visibility == VISIBLE && org.telegram.ui.Accessibility.LatSettings.enabled()) {
++            visibility = GONE;
++        }
++        super.setVisibility(visibility);
++    }
++
+     public DialogStoriesCell(@NonNull Context context, BaseFragment fragment, int currentAccount, int type) {
+         super(context);
+         this.type = type;
+diff --git a/gradle.properties b/gradle.properties
+index 3f43411..fb24d09 100755
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -13,8 +13,8 @@
+ # http://www.gradle.org/docs/current/userguide/multi_project_builds.html#sec:decoupled_projects
+ # org.gradle.parallel=true
+ #Sat Mar 12 05:53:50 MSK 2016
+-APP_VERSION_CODE=4
+-APP_VERSION_NAME=0.1.3
++APP_VERSION_CODE=5
++APP_VERSION_NAME=0.1.4
+ APP_PACKAGE=com.learnaccessiblethings.lat
+ IS_PRIVATE=false
+ RELEASE_KEY_PASSWORD=android

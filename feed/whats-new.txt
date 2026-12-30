@@ -1,1 +1,1 @@
-LAT Talk has its own name and icon inside the app, and voice notes are recorded with background noise cleaned out.
+Messages now read in the order you set, emoji are spoken by name, a link says its address, and the chat list shows the whole last message; folders are one button that opens a list.

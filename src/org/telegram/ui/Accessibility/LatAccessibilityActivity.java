@@ -77,6 +77,7 @@ public class LatAccessibilityActivity extends Activity {
         addTitle("Accessibility");
         addParagraph("These settings live on this phone. They change nothing in your Telegram account, "
                 + "and switching the first one off makes the app behave like ordinary Telegram.");
+        addParagraph(getString(org.telegram.messenger.R.string.lat_unofficial_notice));
 
         addSwitch("Use the accessibility settings", LatSettings.enabled(), (buttonView, isChecked) -> {
             LatSettings.setEnabled(isChecked);
@@ -96,6 +97,12 @@ public class LatAccessibilityActivity extends Activity {
         addParagraph("The same rules, for each message inside a chat.");
         addPartRows("message", MSG_LABELS, LatParts.MSG_ORDER_DEFAULT);
 
+        addTitle("Emoji");
+        addParagraph("An emoji in a message is spoken by its name when it is one of the common ones "
+                + "built into this app. Any other emoji is left as the character it is.");
+        addSwitch("Speak emoji names in Hindi", LatSettings.emojiHindi(),
+                (v, checked) -> LatSettings.setEmojiLanguage(checked ? "hi" : "en"));
+
         addTitle("Reading and speed");
         addSwitch("Read a whole message in one swipe", LatSettings.oneSwipeMessage(),
                 (v, checked) -> LatSettings.setOneSwipeMessage(checked));
@@ -107,6 +114,14 @@ public class LatAccessibilityActivity extends Activity {
                 (v, checked) -> LatSettings.setHideInstantCamera(checked));
         addSwitch("Play the next voice message automatically", LatSettings.autoPlayNextVoice(),
                 (v, checked) -> LatSettings.setAutoPlayNextVoice(checked));
+
+        addTitle("Voice quality");
+        addParagraph("These change the voice notes you record. They change nothing for the person "
+                + "listening in another app, and they cannot improve a voice note someone else recorded.");
+        addSwitch("Clean up background noise while recording", LatAudio.noiseSuppressionOn(),
+                (v, checked) -> LatAudio.setNoiseSuppression(checked));
+        addParagraph("A low rumble filter is always on while recording. It takes out fans, air "
+                + "conditioners and traffic hum, which the noise cleaner on its own leaves behind.");
 
         addTitle("Sounds and vibration");
         addSwitch("Sound cues", LatSettings.soundCues(),

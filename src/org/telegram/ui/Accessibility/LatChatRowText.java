@@ -42,7 +42,7 @@ public class LatChatRowText {
             if (out.length() > 0) {
                 out.append(". ");
             }
-            out.append(stripTrailing(value));
+            out.append(stripTrailing(speakEmoji(key, value)));
         }
         if (out.length() > 0) {
             out.append('.');
@@ -76,6 +76,14 @@ public class LatChatRowText {
             }
         }
         return false;
+    }
+
+    /** Emoji in a message body, or in the last message of a chat row, are spoken by name. */
+    private static CharSequence speakEmoji(String key, CharSequence value) {
+        if (LatParts.MSG_TEXT.equals(key) || LatParts.CHAT_MESSAGE.equals(key)) {
+            return LatEmoji.speak(value);
+        }
+        return value;
     }
 
     private static String stripTrailing(CharSequence value) {
